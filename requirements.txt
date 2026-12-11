@@ -10,3 +10,4 @@ gunicorn
 oauthlib
 requests
 flask-socketio
+boto3

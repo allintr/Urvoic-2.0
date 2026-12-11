@@ -135,6 +135,52 @@ def send_password_reset_email(to_email, token):
     return True
 
 
+def upload_data_url_to_r2(data_url, folder='profile_photos', owner_id=None):
+    account_id = os.environ.get('R2_ACCOUNT_ID')
+    access_key = os.environ.get('R2_ACCESS_KEY_ID')
+    secret_key = os.environ.get('R2_SECRET_ACCESS_KEY')
+    bucket = os.environ.get('R2_BUCKET_NAME')
+    public_url = (os.environ.get('R2_PUBLIC_URL') or '').strip().rstrip('/')
+
+    if not (account_id and access_key and secret_key and bucket and public_url):
+        return None
+
+    if not isinstance(data_url, str) or not data_url.startswith('data:image/'):
+        return None
+
+    try:
+        header, b64_data = data_url.split(',', 1)
+        mime_part = header.split(';')[0]
+        ext = mime_part.split('/')[-1].lower()
+        if ext == 'jpeg':
+            ext = 'jpg'
+        if ext not in ('png', 'jpg', 'webp', 'gif'):
+            return None
+        image_bytes = base64.b64decode(b64_data)
+    except Exception:
+        return None
+
+    import boto3
+    key_prefix = f"{folder}/{owner_id}_" if owner_id is not None else f"{folder}/"
+    object_key = f"{key_prefix}{secrets.token_hex(8)}.{ext}"
+
+    s3 = boto3.client(
+        's3',
+        endpoint_url=f"https://{account_id}.r2.cloudflarestorage.com",
+        aws_access_key_id=access_key,
+        aws_secret_access_key=secret_key,
+        region_name='auto',
+    )
+    content_type = 'image/jpeg' if ext == 'jpg' else f'image/{ext}'
+    s3.put_object(
+        Bucket=bucket,
+        Key=object_key,
+        Body=image_bytes,
+        ContentType=content_type,
+    )
+    return f"{public_url}/{object_key}"
+
+
 @app.context_processor
 def inject_current_user_id():
     if current_user.is_authenticated:
@@ -3866,12 +3912,17 @@ def upload_profile_photo():
     if not data or 'photo' not in data:
         return jsonify({'success': False, 'message': 'No photo provided'}), 400
     
-    current_user.profile_photo = data['photo']
+    photo_value = data['photo']
+    r2_url = upload_data_url_to_r2(photo_value, folder='profile_photos', owner_id=current_user.id)
+    if r2_url:
+        photo_value = r2_url
+
+    current_user.profile_photo = photo_value
     db.session.commit()
     
     log_activity('Profile Photo Updated', f"{current_user.full_name} updated their profile photo", current_user)
     
-    return jsonify({'success': True, 'message': 'Photo updated successfully'})
+    return jsonify({'success': True, 'message': 'Photo updated successfully', 'photo_url': photo_value})
 
 
 @app.route('/api/business/send-bill', methods=['POST'])
