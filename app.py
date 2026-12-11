@@ -9,6 +9,7 @@ import os
 import secrets
 import smtplib
 from email.message import EmailMessage
+from urllib.parse import quote_plus
 from dotenv import load_dotenv
 from datetime import timedelta, datetime
 import qrcode
@@ -24,11 +25,11 @@ load_dotenv()
 USER = os.getenv("user")
 PASSWORD = os.getenv("password")
 HOST = os.getenv("host")
-PORT = os.getenv("port")
+PORT = os.getenv("DB_PORT") or os.getenv("port")
 DBNAME = os.getenv("dbname")
 
 if USER and PASSWORD and HOST and PORT and DBNAME:
-    DATABASE_URL = f"postgresql+psycopg2://{USER}:{PASSWORD}@{HOST}:{PORT}/{DBNAME}?sslmode=require"
+    DATABASE_URL = f"postgresql+psycopg2://{USER}:{quote_plus(PASSWORD)}@{HOST}:{PORT}/{DBNAME}?sslmode=require"
     print("✅ Supabase database configured!")
 elif os.getenv("DATABASE_URL"):
     DATABASE_URL = os.getenv("DATABASE_URL")
@@ -4317,5 +4318,5 @@ def get_public_requests():
 
 if __name__ == '__main__':
     _debug = os.environ.get('FLASK_DEBUG', 'false').lower() == 'true'
-    _port = int(os.environ.get('PORT', 5000))
+    _port = int(os.environ.get('APP_PORT', 5000))
     socketio.run(app, host='0.0.0.0', port=_port, debug=_debug, allow_unsafe_werkzeug=True)
