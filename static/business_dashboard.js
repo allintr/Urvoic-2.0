@@ -1,6 +1,16 @@
-// Paste your Business Dashboard JavaScript here
+// Business Dashboard JavaScript
 let navigationHistory = ['dashboard-view'];
 let currentView = 'dashboard-view';
+
+function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 
 function initHomeLinkNav() {
     const brandLink = document.querySelector('.brand');
@@ -128,7 +138,7 @@ function loadBusinessDashboard() {
                 const list = document.querySelector('.activity-list');
                 if (list && data.activities.length > 0) {
                     list.innerHTML = data.activities.slice(0, 5).map(act => {
-                        return `<li><i data-lucide="activity" class="activity-icon-sm" style="color: var(--brand);"></i><span class="activity-text">${act.description}</span></li>`;
+                        return `<li><i data-lucide="activity" class="activity-icon-sm" style="color: var(--brand);"></i><span class="activity-text">${escapeHtml(act.description)}</span></li>`;
                     }).join('');
                     lucide.createIcons();
                 } else if (list) {
@@ -172,7 +182,7 @@ function showToast(msg, type) {
     }
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
-    toast.innerHTML = `<div class="toast-content"><div class="toast-title">${type === 'success' ? 'Success' : (type === 'error' ? 'Error' : 'Info')}</div><div class="toast-msg">${msg}</div></div>`;
+    toast.innerHTML = `<div class="toast-content"><div class="toast-title">${type === 'success' ? 'Success' : (type === 'error' ? 'Error' : 'Info')}</div><div class="toast-msg">${escapeHtml(msg)}</div></div>`;
     container.appendChild(toast);
     setTimeout(() => toast.classList.add('show'), 10);
     setTimeout(() => { toast.classList.remove('show'); setTimeout(() => toast.remove(), 300); }, 3000);
@@ -282,7 +292,7 @@ function loadBusinessActivityLogs() {
                 if (container && data.activities.length > 0) {
                     container.innerHTML = data.activities.map(act => {
                         const timeAgo = getTimeAgo(new Date(act.created_at));
-                        return `<li class="activity-item"><span class="activity-action">${act.action}</span> ${act.description} <span class="activity-time">${timeAgo}</span></li>`;
+                        return `<li class="activity-item"><span class="activity-action">${escapeHtml(act.action)}</span> ${escapeHtml(act.description)} <span class="activity-time">${escapeHtml(timeAgo)}</span></li>`;
                     }).join('');
                 } else if (container) {
                     container.innerHTML = '<li style="text-align:center;color:#999;padding:20px;">No recent activity</li>';
@@ -335,16 +345,16 @@ function displayBusinessBookings(bookings) {
             newRequestsContainer.innerHTML = pending.map(b => {
                 const createdDate = b.created_at ? new Date(b.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '';
                 return `
-                <div class="member-list-item booking-item" data-id="${b.id}">
+                <div class="member-list-item booking-item" data-id="${Number(b.id)}">
                     <div class="profile-pic-placeholder-sm" style="background-color: var(--yellow-bg-light);"><i data-lucide="bell-ring"></i></div>
                     <div class="member-info">
-                        <div class="member-name">${b.title}</div>
-                        <div class="member-detail">Flat ${b.flat_number || 'N/A'} • ${b.society_name || ''}</div>
-                        <div class="member-detail" style="font-size:11px;color:#888;">${b.description || ''}</div>
+                        <div class="member-name">${escapeHtml(b.title)}</div>
+                        <div class="member-detail">Flat ${escapeHtml(b.flat_number || 'N/A')} • ${escapeHtml(b.society_name || '')}</div>
+                        <div class="member-detail" style="font-size:11px;color:#888;">${escapeHtml(b.description || '')}</div>
                     </div>
                     <div class="booking-actions-inline">
-                        <button class="btn-sm btn-accept" onclick="openScheduleModal(${b.id}, '${b.title.replace(/'/g, "\\'")}')"><i data-lucide="check"></i></button>
-                        <button class="btn-sm btn-decline" onclick="declineBooking(${b.id})"><i data-lucide="x"></i></button>
+                        <button class="btn-sm btn-accept" data-title="${escapeHtml(b.title)}" onclick="openScheduleModal(${Number(b.id)}, this.dataset.title)"><i data-lucide="check"></i></button>
+                        <button class="btn-sm btn-decline" onclick="declineBooking(${Number(b.id)})"><i data-lucide="x"></i></button>
                     </div>
                 </div>
             `}).join('');
@@ -360,14 +370,14 @@ function displayBusinessBookings(bookings) {
                 const scheduleDate = b.scheduled_date || 'TBD';
                 const scheduleTime = b.scheduled_time || '';
                 return `
-                <div class="member-list-item booking-item" data-id="${b.id}">
+                <div class="member-list-item booking-item" data-id="${Number(b.id)}">
                     <div class="profile-pic-placeholder-sm" style="background-color: var(--blue-bg);"><i data-lucide="calendar-check"></i></div>
                     <div class="member-info">
-                        <div class="member-name">${b.title}</div>
-                        <div class="member-detail">Flat ${b.flat_number || 'N/A'} • ${scheduleDate} ${scheduleTime}</div>
+                        <div class="member-name">${escapeHtml(b.title)}</div>
+                        <div class="member-detail">Flat ${escapeHtml(b.flat_number || 'N/A')} • ${escapeHtml(scheduleDate)} ${escapeHtml(scheduleTime)}</div>
                     </div>
                     <div class="booking-actions-inline">
-                        <button class="btn-sm btn-complete" onclick="completeBooking(${b.id})"><i data-lucide="check-check"></i> Done</button>
+                        <button class="btn-sm btn-complete" onclick="completeBooking(${Number(b.id)})"><i data-lucide="check-check"></i> Done</button>
                     </div>
                 </div>
             `}).join('');
@@ -383,13 +393,13 @@ function displayBusinessBookings(bookings) {
                 const statusClass = b.status === 'completed' ? 'status-completed' : 'status-denied';
                 const statusText = b.status === 'completed' ? 'Completed' : 'Declined';
                 const billBtn = b.status === 'completed' && b.created_by_id ? 
-                    `<button class="btn-sm btn-bill" onclick="openBillModal(${b.created_by_id}, '${(b.resident_name || 'Resident').replace(/'/g, "\\'")}', '${(b.title || '').replace(/'/g, "\\'")}', '${b.society_name || ''}')"><i data-lucide="receipt"></i> Bill</button>` : '';
+                    `<button class="btn-sm btn-bill" data-res="${escapeHtml(b.resident_name || 'Resident')}" data-title="${escapeHtml(b.title || '')}" data-soc="${escapeHtml(b.society_name || '')}" onclick="openBillModal(${Number(b.created_by_id)}, this.dataset.res, this.dataset.title, this.dataset.soc)"><i data-lucide="receipt"></i> Bill</button>` : '';
                 return `
-                <div class="member-list-item booking-item" data-id="${b.id}">
+                <div class="member-list-item booking-item" data-id="${Number(b.id)}">
                     <div class="profile-pic-placeholder-sm" style="background-color: ${b.status === 'completed' ? 'var(--green-bg)' : 'var(--red-bg)'};"><i data-lucide="${b.status === 'completed' ? 'check-circle' : 'x-circle'}"></i></div>
                     <div class="member-info">
-                        <div class="member-name">${b.title}</div>
-                        <div class="member-detail">Flat ${b.flat_number || 'N/A'} • ${b.resident_name || 'Resident'}</div>
+                        <div class="member-name">${escapeHtml(b.title)}</div>
+                        <div class="member-detail">Flat ${escapeHtml(b.flat_number || 'N/A')} • ${escapeHtml(b.resident_name || 'Resident')}</div>
                     </div>
                     <div class="booking-actions-inline">
                         ${billBtn}
@@ -410,10 +420,10 @@ function displayBusinessBookings(bookings) {
         } else {
             todayScheduleList.innerHTML = todayBookings.map(b => `
                 <li class="schedule-item">
-                    <span class="schedule-time">${b.scheduled_time || 'TBD'}</span>
+                    <span class="schedule-time">${escapeHtml(b.scheduled_time || 'TBD')}</span>
                     <div class="schedule-info">
-                        <span class="schedule-title">${b.title}</span>
-                        <span class="schedule-location">Flat ${b.flat_number || 'N/A'}</span>
+                        <span class="schedule-title">${escapeHtml(b.title)}</span>
+                        <span class="schedule-location">Flat ${escapeHtml(b.flat_number || 'N/A')}</span>
                     </div>
                 </li>
             `).join('');
@@ -621,7 +631,7 @@ function loadBusinessReviews() {
 }
 
 function displayBusinessReviews(reviews) {
-    const container = document.getElementById('business-reviews-list');
+    const container = document.getElementById('business-reviews-list') || document.getElementById('review-list-container');
     if (!container) return;
     
     if (reviews.length === 0) {
@@ -630,26 +640,29 @@ function displayBusinessReviews(reviews) {
     }
     
     container.innerHTML = reviews.map(r => {
-        const stars = '★'.repeat(r.rating) + '☆'.repeat(5 - r.rating);
-        const date = new Date(r.created_at);
+        const rating = Math.max(0, Math.min(5, Number(r.rating) || 0));
+        const stars = '★'.repeat(rating) + '☆'.repeat(5 - rating);
+        const date = r.created_at ? new Date(r.created_at) : new Date();
         const dateStr = date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+        const reviewText = r.review_text || r.comment || 'No comment';
+        const replyText = r.business_comment || r.reply;
         
         return `
             <div class="review-card">
                 <div class="review-header">
-                    <span class="reviewer-name">${r.reviewer_name}</span>
+                    <span class="reviewer-name">${escapeHtml(r.reviewer_name || 'Resident')}</span>
                     <span class="review-rating">${stars}</span>
                 </div>
-                <p class="review-text">${r.comment || 'No comment'}</p>
-                <span class="review-date">${dateStr}</span>
-                ${!r.reply ? `
+                <p class="review-text">${escapeHtml(reviewText)}</p>
+                <span class="review-date">${escapeHtml(dateStr)}</span>
+                ${!replyText ? `
                     <div class="review-actions">
-                        <button class="btn-reply" onclick="showReplyForm(${r.id})">Reply</button>
+                        <button class="btn-reply" onclick="showReplyForm(${Number(r.id)})">Reply</button>
                     </div>
                 ` : `
                     <div class="review-reply">
                         <span class="reply-label">Your reply:</span>
-                        <p>${r.reply}</p>
+                        <p>${escapeHtml(replyText)}</p>
                     </div>
                 `}
             </div>
@@ -660,10 +673,10 @@ function displayBusinessReviews(reviews) {
 function showReplyForm(reviewId) {
     const reply = prompt('Enter your reply:');
     if (reply && reply.trim()) {
-        fetch(`/api/reviews/${reviewId}/reply`, {
+        fetch(`/api/reviews/${reviewId}/comment`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ reply: reply.trim() })
+            body: JSON.stringify({ comment: reply.trim() })
         })
         .then(res => res.json())
         .then(data => {
@@ -726,13 +739,13 @@ function displayBusinessEarnings(data) {
         } else {
             pendingListEl.innerHTML = pendingItems.map(e => {
                 const date = e.transaction_date ? new Date(e.transaction_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : 'N/A';
-                const searchTerm = `${e.request_title || ''} ${e.society_name || ''}`.toLowerCase();
+                const searchTerm = escapeHtml(`${e.request_title || ''} ${e.society_name || ''}`.toLowerCase());
                 return `
-                    <div class="member-list-item pending-earning" data-earning-id="${e.id}" data-search-term="${searchTerm}">
+                    <div class="member-list-item pending-earning" data-earning-id="${Number(e.id)}" data-search-term="${searchTerm}">
                         <div class="profile-pic-placeholder-sm" style="background-color: var(--yellow-bg-light);"><i data-lucide="clock"></i></div>
                         <div class="member-info">
-                            <div class="member-name">${e.request_title || 'Service Request'}</div>
-                            <div class="member-detail">${e.society_name || ''} • ${date}</div>
+                            <div class="member-name">${escapeHtml(e.request_title || 'Service Request')}</div>
+                            <div class="member-detail">${escapeHtml(e.society_name || '')} • ${escapeHtml(date)}</div>
                         </div>
                         <div class="earning-amount-inline">
                             <span class="amount-value">₹${(e.amount || 0).toLocaleString('en-IN')}</span>
@@ -751,13 +764,13 @@ function displayBusinessEarnings(data) {
         } else {
             transactionListEl.innerHTML = confirmedItems.map(e => {
                 const date = e.transaction_date ? new Date(e.transaction_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'N/A';
-                const searchTerm = `${e.request_title || ''} ${e.society_name || ''}`.toLowerCase();
+                const searchTerm = escapeHtml(`${e.request_title || ''} ${e.society_name || ''}`.toLowerCase());
                 return `
                     <div class="member-list-item" data-search-term="${searchTerm}">
                         <div class="profile-pic-placeholder-sm" style="background-color: var(--green-bg);"><i data-lucide="check-circle"></i></div>
                         <div class="member-info">
-                            <div class="member-name">${e.request_title || 'Service Request'}</div>
-                            <div class="member-detail">${e.society_name || ''} • ${date}</div>
+                            <div class="member-name">${escapeHtml(e.request_title || 'Service Request')}</div>
+                            <div class="member-detail">${escapeHtml(e.society_name || '')} • ${escapeHtml(date)}</div>
                         </div>
                         <div class="earning-amount-inline">
                             <span class="amount-value" style="color: var(--brand);">+₹${(e.amount || 0).toLocaleString('en-IN')}</span>
@@ -1226,7 +1239,7 @@ function initReviewActions() {
             }
             const replyBox = document.createElement('div');
             replyBox.className = 'review-reply-box';
-            replyBox.innerHTML = `<span class="review-reply-header">Your Reply:</span><p class="review-reply-body">${textarea.value}</p>`;
+            replyBox.innerHTML = `<span class="review-reply-header">Your Reply:</span><p class="review-reply-body">${escapeHtml(textarea.value)}</p>`;
             reviewCard.appendChild(replyBox);
             commentBox.style.display = 'none';
             textarea.value = '';
@@ -1384,12 +1397,12 @@ function logTransaction(name, detail, amount, method, searchTerm) {
     newItem.innerHTML = `
         <div class="profile-pic-placeholder-sm" style="background-color: var(--green-bg);"><i data-lucide="check-check"></i></div>
         <div class="member-info">
-            <div class="member-name">${name}</div>
-            <div class="member-detail">${detail} • ${dateString}</div>
+            <div class="member-name">${escapeHtml(name)}</div>
+            <div class="member-detail">${escapeHtml(detail)} • ${escapeHtml(dateString)}</div>
         </div>
         <div class="transaction-amount">
             <p class="amount-value">+ ₹${amount.toLocaleString('en-IN')}</p>
-            <p class="amount-method">(Collected ${method})</p>
+            <p class="amount-method">(Collected ${escapeHtml(method)})</p>
         </div>
     `;
     

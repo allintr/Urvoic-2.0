@@ -2,7 +2,7 @@
 Database Seed Script - Creates test users and sample data for development
 Run with: python seed.py
 """
-from app import app, db, User, Society, MaintenanceRequest, Announcement, ActivityLog, ChatGroup
+from app import app, db, User, Society, MaintenanceRequest, Announcement, ActivityLog, ChatGroup, BusinessSociety
 from werkzeug.security import generate_password_hash
 from datetime import datetime, timedelta
 import random
@@ -113,6 +113,7 @@ def seed_database():
                 user_type="business",
                 role="business",
                 is_approved=True,
+                society_name="Green Valley Society",
                 business_name=b["name"],
                 business_category=b["category"],
                 business_description=b["desc"],
@@ -121,6 +122,11 @@ def seed_database():
             user.set_password("business123")
             db.session.add(user)
         
+        db.session.commit()
+        for b in businesses:
+            biz_user = User.query.filter_by(email=b["email"]).first()
+            if biz_user:
+                db.session.add(BusinessSociety(business_id=biz_user.id, society_name="Green Valley Society"))
         db.session.commit()
         print("Created users: 1 admin, 5 approved residents, 2 pending residents, 1 guard, 4 businesses")
         

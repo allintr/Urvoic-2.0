@@ -1,6 +1,16 @@
-// Paste your Guard Dashboard JavaScript here
+// Guard Dashboard JavaScript
 let navigationHistory = ['guard-dashboard-view'];
 let currentView = 'guard-dashboard-view';
+
+function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 
 function initHomeLinkNav() {
     const brandLink = document.querySelector('.brand');
@@ -129,7 +139,7 @@ function addGuardActivity(text) {
     if (!list) return;
     const time = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
     const li = document.createElement('li');
-    li.innerHTML = `<i data-lucide="check-circle" class="activity-icon-sm" style="color: var(--brand);"></i><span class="activity-text">${text}</span><span class="activity-timestamp">${time}</span>`;
+    li.innerHTML = `<i data-lucide="check-circle" class="activity-icon-sm" style="color: var(--brand);"></i><span class="activity-text">${escapeHtml(text)}</span><span class="activity-timestamp">${escapeHtml(time)}</span>`;
     list.insertBefore(li, list.firstChild);
     lucide.createIcons({nodes: [li.querySelector('i')]});
 }
@@ -154,7 +164,7 @@ function loadGuardDashboard() {
                     list.innerHTML = data.activities.slice(0, 5).map(act => `
                         <li>
                             <i data-lucide="activity" class="activity-icon-sm" style="color: var(--brand);"></i>
-                            <span class="activity-text">${act.description}</span>
+                            <span class="activity-text">${escapeHtml(act.description)}</span>
                         </li>
                     `).join('');
                     lucide.createIcons();
@@ -185,7 +195,7 @@ function showToast(msg, type) {
     if (!container) return;
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
-    toast.innerHTML = `<div class="toast-content"><div class="toast-title">${type === 'success' ? 'Success' : 'Error'}</div><div class="toast-msg">${msg}</div></div>`;
+    toast.innerHTML = `<div class="toast-content"><div class="toast-title">${type === 'success' ? 'Success' : 'Error'}</div><div class="toast-msg">${escapeHtml(msg)}</div></div>`;
     container.appendChild(toast);
     setTimeout(() => toast.classList.add('show'), 10);
     setTimeout(() => { toast.classList.remove('show'); setTimeout(() => toast.remove(), 300); }, 3000);
@@ -454,11 +464,11 @@ function loadPendingPermissions() {
                     const statusText = v.permission_status === 'approved' ? 'Allowed' : 
                                        v.permission_status === 'denied' ? 'Denied' : 'Waiting...';
                     return `
-                        <div class="member-list-item" data-id="${v.id}">
+                        <div class="member-list-item" data-id="${Number(v.id)}">
                             <div class="profile-pic-placeholder-sm" style="background-color: #eaf2ff;"><i data-lucide="${icon}"></i></div>
                             <div class="member-info" style="flex-grow: 2;">
-                                <div class="member-name">${v.visitor_name} (${v.purpose || 'Guest'})</div>
-                                <div class="member-detail">To: ${v.flat_number} • ${v.entry_time ? new Date(v.entry_time).toLocaleTimeString() : 'Pending'}</div>
+                                <div class="member-name">${escapeHtml(v.visitor_name)} (${escapeHtml(v.purpose || 'Guest')})</div>
+                                <div class="member-detail">To: ${escapeHtml(v.flat_number)} • ${v.entry_time ? escapeHtml(new Date(v.entry_time).toLocaleTimeString()) : 'Pending'}</div>
                             </div>
                             <span class="permission-status ${statusClass}">${statusText}</span>
                         </div>
@@ -473,7 +483,7 @@ function loadPendingPermissions() {
 }
 
 function loadVisitorHistory() {
-    fetch('/api/visitors')
+    fetch('/api/visitor-logs/history')
         .then(res => res.json())
         .then(data => {
             const list = document.getElementById('admin-visitor-log-list');
@@ -487,8 +497,8 @@ function loadVisitorHistory() {
                         <div class="member-list-item">
                             <div class="profile-pic-placeholder-sm" style="background-color: #eaf2ff;"><i data-lucide="user"></i></div>
                             <div class="member-info" style="flex-grow: 2;">
-                                <div class="member-name">${v.visitor_name} (${v.purpose || 'Guest'})</div>
-                                <div class="member-detail">To: ${v.flat_number} • ${v.entry_time ? new Date(v.entry_time).toLocaleString() : ''}</div>
+                                <div class="member-name">${escapeHtml(v.visitor_name)} (${escapeHtml(v.purpose || 'Guest')})</div>
+                                <div class="member-detail">To: ${escapeHtml(v.flat_number)} • ${v.entry_time ? escapeHtml(new Date(v.entry_time).toLocaleString()) : ''}</div>
                             </div>
                             <span class="visitor-status ${statusClass}">${statusText}</span>
                         </div>
@@ -507,8 +517,8 @@ function approveVisitor(btn, name, flat) {
     item.innerHTML = `
         <div class="profile-pic-placeholder-sm" style="background-color: #eaf2ff;"><i data-lucide="user"></i></div>
         <div class="member-info" style="flex-grow: 2;">
-            <div class="member-name">${name}</div>
-            <div class="member-detail">To: Flat ${flat}</div>
+            <div class="member-name">${escapeHtml(name)}</div>
+            <div class="member-detail">To: Flat ${escapeHtml(flat)}</div>
         </div>
         <span class="permission-status status-allowed">Allowed</span>
     `;
@@ -536,8 +546,8 @@ function updateActivityDisplay() {
     list.innerHTML = activityLog.map(a => `
         <li>
             <i data-lucide="check-circle" class="activity-icon-sm" style="color: var(--brand);"></i>
-            <span class="activity-text">${a.text}</span>
-            <span class="activity-timestamp">${a.time}</span>
+            <span class="activity-text">${escapeHtml(a.text)}</span>
+            <span class="activity-timestamp">${escapeHtml(a.time)}</span>
         </li>
     `).join('');
     lucide.createIcons({nodes: list.querySelectorAll('i')});
@@ -615,13 +625,13 @@ function markServiceCheckIn(item, name, detail, icon) {
     const newItem = document.createElement('div');
     newItem.className = 'member-list-item';
     
-    let iconName = icon || 'hard-hat';
+    let iconName = ['hard-hat', 'briefcase', 'truck', 'user'].includes(icon) ? icon : 'hard-hat';
 
     newItem.innerHTML = `
         <div class="profile-pic-placeholder-sm" style="background-color: #eaf2ff;"><i data-lucide="${iconName}"></i></div>
         <div class="member-info" style="flex-grow: 2;">
-            <div class="member-name">${name}</div>
-            <div class="member-detail">${detail} • Entered: ${entryTime}</div>
+            <div class="member-name">${escapeHtml(name)}</div>
+            <div class="member-detail">${escapeHtml(detail)} • Entered: ${escapeHtml(entryTime)}</div>
         </div>
         <span class="visitor-status status-entered">Inside</span>
         <div class="member-actions">
@@ -650,9 +660,9 @@ function initShiftReportPage() {
             const shiftStart = document.getElementById('shift-start')?.value || '';
             const shiftEnd = document.getElementById('shift-end')?.value || '';
             const shiftType = document.getElementById('shift-type')?.value || '';
-            const incidents = document.getElementById('shift-incidents')?.value || '';
+            const incidents = document.getElementById('shift-incidents')?.value || document.getElementById('gate-status-notes')?.value || '';
             const notes = document.getElementById('shift-notes')?.value || '';
-            const serviceProviders = document.getElementById('service-providers-count')?.value || 0;
+            const serviceProviders = document.getElementById('service-providers-count')?.value || document.getElementById('maintenance-visitors')?.textContent || 0;
             
             const today = new Date().toISOString().split('T')[0];
             
@@ -990,7 +1000,7 @@ function loadGuardActivityLogs() {
                 if (container && data.activities.length > 0) {
                     container.innerHTML = data.activities.map(act => {
                         const timeAgo = getTimeAgo(new Date(act.created_at));
-                        return `<li class="activity-item"><span class="activity-action">${act.action}</span> ${act.description} <span class="activity-time">${timeAgo}</span></li>`;
+                        return `<li class="activity-item"><span class="activity-action">${escapeHtml(act.action)}</span> ${escapeHtml(act.description)} <span class="activity-time">${escapeHtml(timeAgo)}</span></li>`;
                     }).join('');
                 } else if (container) {
                     container.innerHTML = '<li style="text-align:center;color:#999;padding:20px;">No recent activity</li>';
@@ -1012,7 +1022,7 @@ function loadGuardVisitorLog() {
 }
 
 function displayGuardVisitorLog(visitors) {
-    const container = document.getElementById('guard-visitor-list');
+    const container = document.getElementById('guard-visitor-list') || document.getElementById('admin-visitor-log-list');
     if (!container) return;
     
     if (visitors.length === 0) {
@@ -1021,24 +1031,25 @@ function displayGuardVisitorLog(visitors) {
     }
     
     container.innerHTML = visitors.map(v => {
-        const date = new Date(v.entry_time);
-        const timeStr = date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+        const date = v.entry_time ? new Date(v.entry_time) : null;
+        const timeStr = date ? date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : 'Pending';
         const statusClass = v.entry_time && !v.exit_time ? 'status-inside' : 'status-exited';
+        const vName = v.visitor_name || 'Visitor';
         
         return `
-            <div class="visitor-card" data-id="${v.id}">
+            <div class="visitor-card" data-id="${Number(v.id)}">
                 <div class="visitor-info">
-                    <div class="visitor-avatar">${v.visitor_name.charAt(0).toUpperCase()}</div>
+                    <div class="visitor-avatar">${escapeHtml(vName.charAt(0).toUpperCase())}</div>
                     <div>
-                        <div class="visitor-name">${v.visitor_name}</div>
-                        <div class="visitor-detail">Flat ${v.flat_number} | ${v.purpose}</div>
+                        <div class="visitor-name">${escapeHtml(vName)}</div>
+                        <div class="visitor-detail">Flat ${escapeHtml(v.flat_number)} | ${escapeHtml(v.purpose || 'Visit')}</div>
                     </div>
                 </div>
                 <div class="visitor-time">
-                    <span class="entry-time">${timeStr}</span>
+                    <span class="entry-time">${escapeHtml(timeStr)}</span>
                     <span class="visitor-status ${statusClass}">${v.exit_time ? 'Exited' : 'Inside'}</span>
                 </div>
-                ${!v.exit_time ? `<button class="btn-exit" onclick="markVisitorExit(${v.id})">Mark Exit</button>` : ''}
+                ${!v.exit_time ? `<button class="btn-exit" onclick="markVisitorExit(${Number(v.id)})">Mark Exit</button>` : ''}
             </div>
         `;
     }).join('');
@@ -1068,7 +1079,10 @@ function loadVisitorsInside() {
         .then(res => res.json())
         .then(data => {
             if (data.success) {
-                displayVisitorsInside(data.visitors || []);
+                const insideList = data.visitors_inside || data.visitors || [];
+                const countEl = document.getElementById('visitors-inside-count');
+                if (countEl) countEl.textContent = insideList.length;
+                displayVisitorsInside(insideList);
             }
         })
         .catch(err => console.log('Error loading visitors inside'));
@@ -1084,19 +1098,20 @@ function displayVisitorsInside(visitors) {
     }
     
     container.innerHTML = visitors.map(v => {
-        const entryTime = new Date(v.entry_time);
-        const timeStr = entryTime.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+        const entryTime = v.entry_time ? new Date(v.entry_time) : null;
+        const timeStr = entryTime ? entryTime.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '';
+        const vName = v.visitor_name || 'Visitor';
         
         return `
-            <div class="visitor-inside-card" data-id="${v.id}">
+            <div class="visitor-inside-card" data-id="${Number(v.id)}">
                 <div class="visitor-info">
-                    <div class="visitor-avatar">${v.visitor_name.charAt(0).toUpperCase()}</div>
+                    <div class="visitor-avatar">${escapeHtml(vName.charAt(0).toUpperCase())}</div>
                     <div>
-                        <div class="visitor-name">${v.visitor_name}</div>
-                        <div class="visitor-detail">Flat ${v.flat_number} | Entry: ${timeStr}</div>
+                        <div class="visitor-name">${escapeHtml(vName)}</div>
+                        <div class="visitor-detail">Flat ${escapeHtml(v.flat_number)} | Entry: ${escapeHtml(timeStr)}</div>
                     </div>
                 </div>
-                <button class="btn-exit" onclick="markVisitorExit(${v.id})">Mark Exit</button>
+                <button class="btn-exit" onclick="markVisitorExit(${Number(v.id)})">Mark Exit</button>
             </div>
         `;
     }).join('');
@@ -1128,19 +1143,19 @@ function displayGates(gates) {
         const statusText = isOpen ? 'Open' : 'Closed';
         const btnClass = isOpen ? 'btn-gate-close' : 'btn-gate-open';
         const btnText = isOpen ? 'Close Gate' : 'Open Gate';
-        const updatedInfo = g.updated_by_name ? `Last updated by ${g.updated_by_name}` : '';
+        const updatedInfo = g.updated_by_name ? `Last updated by ${escapeHtml(g.updated_by_name)}` : '';
         
         return `
-            <li class="profile-detail-item gate-item" data-gate-id="${g.id}">
+            <li class="profile-detail-item gate-item" data-gate-id="${Number(g.id)}">
                 <div class="profile-detail-info" style="flex: 1;">
-                    <span class="profile-detail-label">${g.gate_name}</span>
+                    <span class="profile-detail-label">${escapeHtml(g.gate_name)}</span>
                     <span class="profile-detail-value ${statusClass}">
                         <i data-lucide="${isOpen ? 'door-open' : 'lock'}" style="width: 16px; height: 16px; margin-right: 4px;"></i>
                         ${statusText}
                     </span>
                     ${updatedInfo ? `<span class="gate-updated-info" style="font-size: 12px; color: #888;">${updatedInfo}</span>` : ''}
                 </div>
-                <button class="form-submit-btn ${btnClass}" onclick="toggleGateStatus(${g.id}, '${isOpen ? 'closed' : 'open'}')" style="padding: 8px 16px; font-size: 14px; max-width: 120px;">
+                <button class="form-submit-btn ${btnClass}" onclick="toggleGateStatus(${Number(g.id)}, '${isOpen ? 'closed' : 'open'}')" style="padding: 8px 16px; font-size: 14px; max-width: 120px;">
                     ${btnText}
                 </button>
             </li>
@@ -1187,18 +1202,20 @@ function displayExpectedVisitors(visitors) {
         return;
     }
     
-    container.innerHTML = visitors.map(v => `
-        <div class="expected-visitor-card" data-id="${v.id}">
+    container.innerHTML = visitors.map(v => {
+        const vName = v.visitor_name || 'Visitor';
+        return `
+        <div class="expected-visitor-card" data-id="${Number(v.id)}">
             <div class="visitor-info">
-                <div class="visitor-avatar">${v.visitor_name.charAt(0).toUpperCase()}</div>
+                <div class="visitor-avatar">${escapeHtml(vName.charAt(0).toUpperCase())}</div>
                 <div>
-                    <div class="visitor-name">${v.visitor_name}</div>
-                    <div class="visitor-detail">Flat ${v.flat_number} | ${v.purpose}</div>
+                    <div class="visitor-name">${escapeHtml(vName)}</div>
+                    <div class="visitor-detail">Flat ${escapeHtml(v.flat_number)} | ${escapeHtml(v.purpose || 'Visit')}</div>
                 </div>
             </div>
-            <button class="btn-entry" onclick="markVisitorEntry(${v.id})">Allow Entry</button>
+            <button class="btn-entry" onclick="markVisitorEntry(${Number(v.id)})">Allow Entry</button>
         </div>
-    `).join('');
+    `;}).join('');
 }
 
 function markVisitorEntry(visitorId) {
@@ -1290,9 +1307,10 @@ function displayResidentsForGuard(residents) {
     container.innerHTML = residents.map(r => {
         const familyCount = r.family_members ? r.family_members.length : 0;
         const vehicleCount = r.vehicles ? r.vehicles.length : 0;
-        const searchTerm = `${r.full_name} ${r.flat_number} ${r.phone}`;
+        const searchTerm = escapeHtml(`${r.full_name || ''} ${r.flat_number || ''} ${r.phone || ''}`);
         const inOutStatus = r.in_out_status || 'out';
         const isIn = inOutStatus === 'in';
+        const rName = r.full_name || 'Resident';
         
         let familyHtml = '';
         if (r.family_members && r.family_members.length > 0) {
@@ -1300,7 +1318,7 @@ function displayResidentsForGuard(residents) {
                 <div class="family-members-section" style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #eee;">
                     <strong style="font-size: 12px; color: #666;">Family Members:</strong>
                     <ul style="margin: 4px 0 0 0; padding-left: 16px; font-size: 12px; color: #555;">
-                        ${r.family_members.map(fm => `<li>${fm.name} (${fm.relationship}${fm.phone ? ' - ' + fm.phone : ''})</li>`).join('')}
+                        ${r.family_members.map(fm => `<li>${escapeHtml(fm.name)} (${escapeHtml(fm.relationship)}${fm.phone ? ' - ' + escapeHtml(fm.phone) : ''})</li>`).join('')}
                     </ul>
                 </div>
             `;
@@ -1312,33 +1330,33 @@ function displayResidentsForGuard(residents) {
                 <div class="vehicles-section" style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #eee;">
                     <strong style="font-size: 12px; color: #666;">Vehicles:</strong>
                     <ul style="margin: 4px 0 0 0; padding-left: 16px; font-size: 12px; color: #555;">
-                        ${r.vehicles.map(v => `<li>${v.vehicle_type}: ${v.vehicle_number}${v.vehicle_model ? ' (' + v.vehicle_model + ')' : ''}${v.vehicle_color ? ' - ' + v.vehicle_color : ''}</li>`).join('')}
+                        ${r.vehicles.map(v => `<li>${escapeHtml(v.vehicle_type)}: ${escapeHtml(v.vehicle_number)}${v.vehicle_model ? ' (' + escapeHtml(v.vehicle_model) + ')' : ''}${v.vehicle_color ? ' - ' + escapeHtml(v.vehicle_color) : ''}</li>`).join('')}
                     </ul>
                 </div>
             `;
         }
         
         return `
-            <div class="resident-card page-card" data-search-term="${searchTerm}" data-resident-id="${r.id}" style="margin-bottom: 16px; padding: 16px;">
+            <div class="resident-card page-card" data-search-term="${searchTerm}" data-resident-id="${Number(r.id)}" style="margin-bottom: 16px; padding: 16px;">
                 <div class="resident-info" style="display: flex; align-items: flex-start; gap: 12px;">
                     <div class="profile-pic-placeholder-sm" style="background-color: var(--blue-bg); color: var(--blue); flex-shrink: 0;">
-                        ${r.full_name.charAt(0).toUpperCase()}
+                        ${escapeHtml(rName.charAt(0).toUpperCase())}
                     </div>
                     <div style="flex: 1;">
                         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                            <div class="resident-name" style="font-weight: 600; font-size: 16px;">${r.full_name}</div>
+                            <div class="resident-name" style="font-weight: 600; font-size: 16px;">${escapeHtml(rName)}</div>
                             <span class="resident-status-badge" style="background: ${isIn ? '#4caf50' : '#9e9e9e'}; color: white; padding: 2px 10px; border-radius: 12px; font-size: 11px; font-weight: 600;">
                                 ${isIn ? 'IN' : 'OUT'}
                             </span>
                         </div>
                         <div class="resident-detail" style="color: #666; font-size: 14px; margin-top: 4px;">
-                            <strong>Flat:</strong> ${r.flat_number || 'N/A'} | <strong>Phone:</strong> ${r.phone || 'N/A'}
+                            <strong>Flat:</strong> ${escapeHtml(r.flat_number || 'N/A')} | <strong>Phone:</strong> ${escapeHtml(r.phone || 'N/A')}
                         </div>
                         <div style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-                            <button onclick="updateResidentStatus(${r.id}, 'in', this)" class="resident-in-btn" style="background: ${isIn ? '#4caf50' : '#e8f5e9'}; color: ${isIn ? 'white' : '#4caf50'}; border: 1px solid #4caf50; padding: 6px 16px; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer;">
+                            <button onclick="updateResidentStatus(${Number(r.id)}, 'in', this)" class="resident-in-btn" style="background: ${isIn ? '#4caf50' : '#e8f5e9'}; color: ${isIn ? 'white' : '#4caf50'}; border: 1px solid #4caf50; padding: 6px 16px; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer;">
                                 <i data-lucide="log-in" style="width: 14px; height: 14px; vertical-align: middle; margin-right: 4px;"></i>IN
                             </button>
-                            <button onclick="updateResidentStatus(${r.id}, 'out', this)" class="resident-out-btn" style="background: ${!isIn ? '#9e9e9e' : '#f5f5f5'}; color: ${!isIn ? 'white' : '#666'}; border: 1px solid #9e9e9e; padding: 6px 16px; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer;">
+                            <button onclick="updateResidentStatus(${Number(r.id)}, 'out', this)" class="resident-out-btn" style="background: ${!isIn ? '#9e9e9e' : '#f5f5f5'}; color: ${!isIn ? 'white' : '#666'}; border: 1px solid #9e9e9e; padding: 6px 16px; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer;">
                                 <i data-lucide="log-out" style="width: 14px; height: 14px; vertical-align: middle; margin-right: 4px;"></i>OUT
                             </button>
                         </div>

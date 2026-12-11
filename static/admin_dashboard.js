@@ -1,6 +1,16 @@
-// Paste your Admin Dashboard JavaScript here
+// Admin Dashboard JavaScript
 let navigationHistory = ['admin-dashboard-view'];
 let currentView = 'admin-dashboard-view';
+
+function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 
 document.addEventListener('DOMContentLoaded', () => {
     lucide.createIcons();
@@ -111,7 +121,7 @@ function loadActivityLogs() {
                 if (list && data.activities.length > 0) {
                     list.innerHTML = data.activities.slice(0, 5).map(act => {
                         const icon = getActivityIcon(act.action);
-                        return `<li><i data-lucide="${icon}" class="activity-icon-sm" style="color: var(--brand);"></i><span class="activity-text">${act.description}</span></li>`;
+                        return `<li><i data-lucide="${icon}" class="activity-icon-sm" style="color: var(--brand);"></i><span class="activity-text">${escapeHtml(act.description)}</span></li>`;
                     }).join('');
                     lucide.createIcons();
                 } else if (list) {
@@ -244,7 +254,7 @@ function addAdminActivity(text) {
     if (!list) return;
     const time = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
     const li = document.createElement('li');
-    li.innerHTML = `<i data-lucide="check-circle" class="activity-icon-sm" style="color: var(--brand);"></i><span class="activity-text">${text}</span><span class="activity-timestamp">${time}</span>`;
+    li.innerHTML = `<i data-lucide="check-circle" class="activity-icon-sm" style="color: var(--brand);"></i><span class="activity-text">${escapeHtml(text)}</span><span class="activity-timestamp">${escapeHtml(time)}</span>`;
     list.insertBefore(li, list.firstChild);
     lucide.createIcons({nodes: [li.querySelector('i')]});
 }
@@ -254,7 +264,7 @@ function addAdminNotification(title, message) {
     if (!list) return;
     const li = document.createElement('li');
     li.style.cssText = 'padding: 12px; border-bottom: 1px solid var(--glass); cursor: pointer;';
-    li.innerHTML = `<strong>${title}</strong><br><small style="color: var(--muted);">${message}</small>`;
+    li.innerHTML = `<strong>${escapeHtml(title)}</strong><br><small style="color: var(--muted);">${escapeHtml(message)}</small>`;
     list.insertBefore(li, list.firstChild);
 }
 
@@ -288,7 +298,7 @@ function showToast(msg, type) {
     if (!container) return;
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
-    toast.innerHTML = `<div class="toast-content"><div class="toast-title">${type === 'success' ? 'Success' : 'Error'}</div><div class="toast-msg">${msg}</div></div>`;
+    toast.innerHTML = `<div class="toast-content"><div class="toast-title">${type === 'success' ? 'Success' : 'Error'}</div><div class="toast-msg">${escapeHtml(msg)}</div></div>`;
     container.appendChild(toast);
     setTimeout(() => toast.classList.add('show'), 10);
     setTimeout(() => { toast.classList.remove('show'); setTimeout(() => toast.remove(), 300); }, 3000);
@@ -794,7 +804,7 @@ function openAssignModal(requestId, currentAssignee) {
                 select.innerHTML = '<option value="">Unassigned</option>';
                 (data.businesses || []).forEach(b => {
                     const selected = (currentAssignee && currentAssignee == b.id) ? 'selected' : '';
-                    select.innerHTML += `<option value="${b.id}" ${selected}>${b.business_name} (${b.business_category || 'Service'})</option>`;
+                    select.innerHTML += `<option value="${Number(b.id)}" ${selected}>${escapeHtml(b.business_name)} (${escapeHtml(b.business_category || 'Service')})</option>`;
                 });
             }
             assignModal.classList.add('active');
@@ -1009,21 +1019,23 @@ function displayPendingResidents(residents) {
         return;
     }
     
-    container.innerHTML = residents.map(r => `
-        <div class="member-card" data-user-id="${r.id}">
+    container.innerHTML = residents.map(r => {
+        const rName = r.full_name || 'Resident';
+        return `
+        <div class="member-card" data-user-id="${Number(r.id)}">
             <div class="member-info">
-                <div class="member-avatar">${r.full_name.charAt(0).toUpperCase()}</div>
+                <div class="member-avatar">${escapeHtml(rName.charAt(0).toUpperCase())}</div>
                 <div>
-                    <div class="member-name">${r.full_name}</div>
-                    <div class="member-flat">Flat ${r.flat_number || 'N/A'} | ${r.phone}</div>
+                    <div class="member-name">${escapeHtml(rName)}</div>
+                    <div class="member-flat">Flat ${escapeHtml(r.flat_number || 'N/A')} | ${escapeHtml(r.phone)}</div>
                 </div>
             </div>
             <div class="member-actions">
-                <button class="btn-approve" onclick="approveResident(${r.id})"><i data-lucide="check"></i> Accept</button>
-                <button class="btn-reject" onclick="rejectResident(${r.id})"><i data-lucide="x"></i> Reject</button>
+                <button class="btn-approve" onclick="approveResident(${Number(r.id)})"><i data-lucide="check"></i> Accept</button>
+                <button class="btn-reject" onclick="rejectResident(${Number(r.id)})"><i data-lucide="x"></i> Reject</button>
             </div>
         </div>
-    `).join('');
+    `;}).join('');
     lucide.createIcons();
 }
 
@@ -1036,21 +1048,23 @@ function displayPendingGuards(guards) {
         return;
     }
     
-    container.innerHTML = guards.map(g => `
-        <div class="member-card" data-user-id="${g.id}">
+    container.innerHTML = guards.map(g => {
+        const gName = g.full_name || 'Guard';
+        return `
+        <div class="member-card" data-user-id="${Number(g.id)}">
             <div class="member-info">
-                <div class="member-avatar">${g.full_name.charAt(0).toUpperCase()}</div>
+                <div class="member-avatar">${escapeHtml(gName.charAt(0).toUpperCase())}</div>
                 <div>
-                    <div class="member-name">${g.full_name}</div>
-                    <div class="member-phone">${g.phone}</div>
+                    <div class="member-name">${escapeHtml(gName)}</div>
+                    <div class="member-phone">${escapeHtml(g.phone)}</div>
                 </div>
             </div>
             <div class="member-actions">
-                <button class="btn-approve" onclick="approveGuard(${g.id})"><i data-lucide="check"></i> Accept</button>
-                <button class="btn-reject" onclick="rejectGuard(${g.id})"><i data-lucide="x"></i> Reject</button>
+                <button class="btn-approve" onclick="approveGuard(${Number(g.id)})"><i data-lucide="check"></i> Accept</button>
+                <button class="btn-reject" onclick="rejectGuard(${Number(g.id)})"><i data-lucide="x"></i> Reject</button>
             </div>
         </div>
-    `).join('');
+    `;}).join('');
     lucide.createIcons();
 }
 
@@ -1063,21 +1077,23 @@ function displayApprovalRequests(requests) {
         return;
     }
     
-    container.innerHTML = requests.map(req => `
-        <div class="member-card" data-request-id="${req.id}">
+    container.innerHTML = requests.map(req => {
+        const reqName = req.requester_name || 'User';
+        return `
+        <div class="member-card" data-request-id="${Number(req.id)}">
             <div class="member-info">
-                <div class="member-avatar">${req.requester_name.charAt(0).toUpperCase()}</div>
+                <div class="member-avatar">${escapeHtml(reqName.charAt(0).toUpperCase())}</div>
                 <div>
-                    <div class="member-name">${req.requester_name}</div>
-                    <div class="member-detail">${req.requester_email} | ${req.user_type}</div>
+                    <div class="member-name">${escapeHtml(reqName)}</div>
+                    <div class="member-detail">${escapeHtml(req.requester_email)} | ${escapeHtml(req.user_type)}</div>
                 </div>
             </div>
             <div class="member-actions">
-                <button class="btn-approve" onclick="approveJoinRequest(${req.id})"><i data-lucide="check"></i> Accept</button>
-                <button class="btn-reject" onclick="rejectJoinRequest(${req.id})"><i data-lucide="x"></i> Reject</button>
+                <button class="btn-approve" onclick="approveJoinRequest(${Number(req.id)})"><i data-lucide="check"></i> Accept</button>
+                <button class="btn-reject" onclick="rejectJoinRequest(${Number(req.id)})"><i data-lucide="x"></i> Reject</button>
             </div>
         </div>
-    `).join('');
+    `;}).join('');
     lucide.createIcons();
 }
 
@@ -1092,20 +1108,22 @@ function displayApprovedResidents(residents) {
         return;
     }
     
-    container.innerHTML = filteredResidents.map(r => `
+    container.innerHTML = filteredResidents.map(r => {
+        const rName = r.full_name || 'Resident';
+        return `
         <div class="member-card">
             <div class="member-info">
-                <div class="member-avatar">${r.full_name.charAt(0).toUpperCase()}</div>
+                <div class="member-avatar">${escapeHtml(rName.charAt(0).toUpperCase())}</div>
                 <div>
-                    <div class="member-name">${r.full_name}${r.role === 'admin' ? ' <span class="badge-admin">Admin</span>' : ''}</div>
-                    <div class="member-flat">Flat ${r.flat_number || 'N/A'} | ${r.phone}</div>
+                    <div class="member-name">${escapeHtml(rName)}${r.role === 'admin' ? ' <span class="badge-admin">Admin</span>' : ''}</div>
+                    <div class="member-flat">Flat ${escapeHtml(r.flat_number || 'N/A')} | ${escapeHtml(r.phone)}</div>
                 </div>
             </div>
             <div class="member-actions">
-                ${r.role !== 'admin' ? `<button class="btn-primary" onclick="promoteResident(${r.id})" style="font-size:12px;padding:6px 12px;">Promote to Admin</button>` : `<button class="btn-secondary" onclick="demoteAdmin(${r.id})" style="font-size:12px;padding:6px 12px;">Demote to Resident</button>`}
+                ${r.role !== 'admin' ? `<button class="btn-primary" onclick="promoteResident(${Number(r.id)})" style="font-size:12px;padding:6px 12px;">Promote to Admin</button>` : `<button class="btn-secondary" onclick="demoteAdmin(${Number(r.id)})" style="font-size:12px;padding:6px 12px;">Demote to Resident</button>`}
             </div>
         </div>
-    `).join('');
+    `;}).join('');
     lucide.createIcons();
 }
 
@@ -1118,17 +1136,19 @@ function displayApprovedGuards(guards) {
         return;
     }
     
-    container.innerHTML = guards.map(g => `
+    container.innerHTML = guards.map(g => {
+        const gName = g.full_name || 'Guard';
+        return `
         <div class="member-card">
             <div class="member-info">
-                <div class="member-avatar">${g.full_name.charAt(0).toUpperCase()}</div>
+                <div class="member-avatar">${escapeHtml(gName.charAt(0).toUpperCase())}</div>
                 <div>
-                    <div class="member-name">${g.full_name}</div>
-                    <div class="member-phone">${g.phone}</div>
+                    <div class="member-name">${escapeHtml(gName)}</div>
+                    <div class="member-phone">${escapeHtml(g.phone)}</div>
                 </div>
             </div>
         </div>
-    `).join('');
+    `;}).join('');
 }
 
 function approveResident(userId) {
@@ -1312,16 +1332,16 @@ function displayAnnouncements(announcements) {
         const date = new Date(a.created_at);
         const dateStr = date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
         return `
-            <div class="announcement-card" data-id="${a.id}">
+            <div class="announcement-card" data-id="${Number(a.id)}">
                 <div class="announcement-header">
-                    <h4>${a.title}</h4>
+                    <h4>${escapeHtml(a.title)}</h4>
                     <div class="announcement-actions">
-                        <button class="icon-btn-sm" onclick="editAnnouncement(${a.id})"><i data-lucide="pencil"></i></button>
-                        <button class="icon-btn-sm" onclick="deleteAnnouncement(${a.id})"><i data-lucide="trash-2"></i></button>
+                        <button class="icon-btn-sm" onclick="editAnnouncement(${Number(a.id)})"><i data-lucide="pencil"></i></button>
+                        <button class="icon-btn-sm" onclick="deleteAnnouncement(${Number(a.id)})"><i data-lucide="trash-2"></i></button>
                     </div>
                 </div>
-                <p class="announcement-content">${a.content}</p>
-                <span class="announcement-date">${dateStr}</span>
+                <p class="announcement-content">${escapeHtml(a.content)}</p>
+                <span class="announcement-date">${escapeHtml(dateStr)}</span>
             </div>
         `;
     }).join('');
@@ -1445,21 +1465,22 @@ function displayMaintenanceRequests(requests) {
             
             const date = new Date(r.created_at);
             const timeAgo = getTimeAgo(date);
-            const assignedName = r.assigned_business_name ? r.assigned_business_name : '<span class="unassigned">Unassigned</span>';
+            const assignedName = r.assigned_business_name ? escapeHtml(r.assigned_business_name) : '<span class="unassigned">Unassigned</span>';
+            const safeStatus = escapeHtml(r.status);
             
             return `
-                <tr data-status="${r.status}" data-id="${r.id}">
+                <tr data-status="${safeStatus}" data-id="${Number(r.id)}">
                     <td>
                         <div class="complaint-info">
-                            <div class="complaint-text">${r.title}</div>
-                            <div class="complaint-flat">Flat ${r.flat_number}</div>
+                            <div class="complaint-text">${escapeHtml(r.title)}</div>
+                            <div class="complaint-flat">Flat ${escapeHtml(r.flat_number)}</div>
                         </div>
                     </td>
-                    <td>${r.request_type}</td>
-                    <td>${timeAgo}</td>
-                    <td><button class="assign-btn" onclick="openAssignModal(${r.id}, '${r.assigned_business_id || 'unassigned'}')">${assignedName}</button></td>
+                    <td>${escapeHtml(r.request_type)}</td>
+                    <td>${escapeHtml(timeAgo)}</td>
+                    <td><button class="assign-btn" onclick="openAssignModal(${Number(r.id)}, '${escapeHtml(r.assigned_business_id || 'unassigned')}')">${assignedName}</button></td>
                     <td>
-                        <select class="status-select status-${r.status}" onchange="updateRequestStatus(${r.id}, this.value)">
+                        <select class="status-select status-${safeStatus}" onchange="updateRequestStatus(${Number(r.id)}, this.value)">
                             <option value="pending" ${r.status === 'pending' ? 'selected' : ''}>Pending</option>
                             <option value="in_progress" ${r.status === 'in_progress' ? 'selected' : ''}>In Progress</option>
                             <option value="completed" ${r.status === 'completed' ? 'selected' : ''}>Completed</option>
@@ -1468,7 +1489,7 @@ function displayMaintenanceRequests(requests) {
                     </td>
                     <td>
                         <div class="actions-menu">
-                            <button class="icon-btn-delete" onclick="deleteRequest(${r.id})"><i data-lucide="trash-2"></i></button>
+                            <button class="icon-btn-delete" onclick="deleteRequest(${Number(r.id)})"><i data-lucide="trash-2"></i></button>
                         </div>
                     </td>
                 </tr>
@@ -1606,7 +1627,7 @@ function displayVisitorLog(visitors) {
             statusText = 'Pre-Approved';
             iconType = 'calendar-check';
             if (v.expected_date) {
-                timeInfo = `Expected: ${v.expected_date} at ${v.expected_time || 'Any time'}`;
+                timeInfo = `Expected: ${escapeHtml(v.expected_date)} at ${escapeHtml(v.expected_time || 'Any time')}`;
             } else {
                 timeInfo = 'Awaiting arrival';
             }
@@ -1629,13 +1650,13 @@ function displayVisitorLog(visitors) {
                 <div class="request-header">
                     <div class="profile-pic-placeholder-sm" style="background-color: #eaf2ff;"><i data-lucide="${iconType}" style="width:18px; height:18px;"></i></div>
                     <div> 
-                        <span class="request-user" style="display:block; font-weight:600;">${v.visitor_name}</span> 
-                        <span class="request-flat" style="font-size:12px; color:var(--muted);">Flat No ${v.flat_number}</span> 
+                        <span class="request-user" style="display:block; font-weight:600;">${escapeHtml(v.visitor_name)}</span> 
+                        <span class="request-flat" style="font-size:12px; color:var(--muted);">Flat No ${escapeHtml(v.flat_number)}</span> 
                     </div>
                     <span class="request-status ${statusClass}">${statusText}</span>
                 </div>
                 <div class="request-body">
-                    <p class="visitor-history-icon"><i data-lucide="${purposeIcon}"></i> ${v.purpose || 'Guest'}</p>
+                    <p class="visitor-history-icon"><i data-lucide="${purposeIcon}"></i> ${escapeHtml(v.purpose || 'Guest')}</p>
                     <p style="font-size: 14px; color: var(--muted); margin-top: 4px;">${timeInfo}</p>
                 </div>
             </div>
@@ -1653,21 +1674,23 @@ function displayPendingVisitors(visitors) {
         return;
     }
     
-    container.innerHTML = visitors.map(v => `
-        <div class="visitor-card" data-id="${v.id}" style="display:flex; align-items:center; justify-content:space-between; padding:12px; border:1px solid var(--glass); border-radius:8px; margin-bottom:12px;">
+    container.innerHTML = visitors.map(v => {
+        const vName = v.visitor_name || 'Visitor';
+        return `
+        <div class="visitor-card" data-id="${Number(v.id)}" style="display:flex; align-items:center; justify-content:space-between; padding:12px; border:1px solid var(--glass); border-radius:8px; margin-bottom:12px;">
             <div class="visitor-info" style="display:flex; align-items:center; gap:12px;">
-                <div class="visitor-avatar" style="width:40px; height:40px; border-radius:50%; background:var(--blue-bg); display:flex; align-items:center; justify-content:center; font-weight:600; color:var(--blue);">${v.visitor_name.charAt(0).toUpperCase()}</div>
+                <div class="visitor-avatar" style="width:40px; height:40px; border-radius:50%; background:var(--blue-bg); display:flex; align-items:center; justify-content:center; font-weight:600; color:var(--blue);">${escapeHtml(vName.charAt(0).toUpperCase())}</div>
                 <div>
-                    <div class="visitor-name" style="font-weight:600;">${v.visitor_name}</div>
-                    <div class="visitor-detail" style="font-size:13px; color:var(--muted);">Flat ${v.flat_number} | ${v.purpose || 'Guest'}</div>
+                    <div class="visitor-name" style="font-weight:600;">${escapeHtml(vName)}</div>
+                    <div class="visitor-detail" style="font-size:13px; color:var(--muted);">Flat ${escapeHtml(v.flat_number)} | ${escapeHtml(v.purpose || 'Guest')}</div>
                 </div>
             </div>
             <div class="visitor-actions" style="display:flex; gap:8px;">
-                <button class="btn-approve" onclick="approveVisitor(${v.id})" style="padding:8px 12px; background:var(--brand); color:white; border:none; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:4px;"><i data-lucide="check" style="width:16px; height:16px;"></i> Approve</button>
-                <button class="btn-reject" onclick="denyVisitor(${v.id})" style="padding:8px 12px; background:#dc3545; color:white; border:none; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:4px;"><i data-lucide="x" style="width:16px; height:16px;"></i> Deny</button>
+                <button class="btn-approve" onclick="approveVisitor(${Number(v.id)})" style="padding:8px 12px; background:var(--brand); color:white; border:none; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:4px;"><i data-lucide="check" style="width:16px; height:16px;"></i> Approve</button>
+                <button class="btn-reject" onclick="denyVisitor(${Number(v.id)})" style="padding:8px 12px; background:#dc3545; color:white; border:none; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:4px;"><i data-lucide="x" style="width:16px; height:16px;"></i> Deny</button>
             </div>
         </div>
-    `).join('');
+    `;}).join('');
     lucide.createIcons();
 }
 
@@ -1754,17 +1777,17 @@ function displayPayments(payments) {
         
         return `
             <div class="member-list-item payment-summary-item" 
-                 data-id="${p.id}" 
-                 data-flat="${p.flat_number}" 
-                 data-resident="${p.payer_name}" 
-                 data-amount="₹${p.amount}" 
-                 data-status="${p.status}" 
-                 data-date="${dateStr}"
+                 data-id="${Number(p.id)}" 
+                 data-flat="${escapeHtml(p.flat_number)}" 
+                 data-resident="${escapeHtml(p.payer_name)}" 
+                 data-amount="₹${escapeHtml(p.amount)}" 
+                 data-status="${escapeHtml(p.status)}" 
+                 data-date="${escapeHtml(dateStr)}"
                  onclick="showPaymentDetail(this)">
-                <div class="profile-pic-placeholder-sm" style="background-color: ${bgColor};">${initial}</div>
+                <div class="profile-pic-placeholder-sm" style="background-color: ${bgColor};">${escapeHtml(initial)}</div>
                 <div class="member-info">
-                    <div class="member-name">${p.payer_name || 'Unknown'}</div>
-                    <div class="member-detail">Flat ${p.flat_number}</div>
+                    <div class="member-name">${escapeHtml(p.payer_name || 'Unknown')}</div>
+                    <div class="member-detail">Flat ${escapeHtml(p.flat_number)}</div>
                 </div>
                 <div class="member-actions">
                     <span class="payment-status-badge ${statusClass}">${p.status === 'paid' ? 'Paid' : 'Pending'}</span>
@@ -1824,7 +1847,20 @@ function markAsPaid(paymentId) {
 }
 
 function sendReminder(paymentId) {
-    showToast('Reminder sent successfully!', 'success');
+    fetch('/api/admin/payments/send-reminder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ payment_id: Number(paymentId) })
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (data.success) {
+            showToast(data.message || 'Reminder sent successfully!', 'success');
+        } else {
+            showToast(data.message || 'Failed to send reminder', 'error');
+        }
+    })
+    .catch(err => showToast('Error sending reminder', 'error'));
 }
 
 function initPaymentDetailButtons() {
@@ -1980,16 +2016,16 @@ function displayChatGroups(groups) {
     
     if (societyGroup) {
         html += `
-            <div class="chat-list-item" onclick="openChat('${societyGroup.name}', ${societyGroup.id})">
+            <div class="chat-list-item" data-name="${escapeHtml(societyGroup.name)}" onclick="openChat(this.dataset.name, ${Number(societyGroup.id)})">
                 <div class="chat-icon" style="background-color: var(--green-bg); color: var(--brand);">
                     <i data-lucide="users"></i>
                 </div>
                 <div class="chat-info">
-                    <div class="chat-group-name">${societyGroup.name}</div>
-                    <div class="chat-last-message">${societyGroup.last_message || 'Start the conversation!'}</div>
+                    <div class="chat-group-name">${escapeHtml(societyGroup.name)}</div>
+                    <div class="chat-last-message">${escapeHtml(societyGroup.last_message || 'Start the conversation!')}</div>
                 </div>
                 <div class="chat-meta">
-                    <div class="chat-time">${societyGroup.last_time ? getTimeAgo(new Date(societyGroup.last_time)) : ''}</div>
+                    <div class="chat-time">${societyGroup.last_time ? escapeHtml(getTimeAgo(new Date(societyGroup.last_time))) : ''}</div>
                 </div>
             </div>
         `;
@@ -2039,10 +2075,10 @@ function displayChatMessages(messages) {
         
         return `
             <div class="chat-message ${isOwn ? 'sent' : 'received'}">
-                ${!isOwn ? `<div class="message-sender">${m.sender_name}</div>` : ''}
+                ${!isOwn ? `<div class="message-sender">${escapeHtml(m.sender_name)}</div>` : ''}
                 <div class="message-bubble">
-                    <div class="message-text">${m.message}</div>
-                    <span class="message-time">${timeStr}</span>
+                    <div class="message-text">${escapeHtml(m.message)}</div>
+                    <span class="message-time">${escapeHtml(timeStr)}</span>
                 </div>
             </div>
         `;
@@ -2096,19 +2132,19 @@ function displayApprovedBusinesses(businesses) {
     }
     
     container.innerHTML = businesses.map(b => `
-        <div class="service-card-admin" data-business-id="${b.id}">
+        <div class="service-card-admin" data-business-id="${Number(b.id)}">
             <div class="service-card-header">
                 <div class="service-card-info">
-                    <h3 class="service-card-title">${b.business_name}</h3>
-                    <p class="service-card-owner">Owner: ${b.full_name}</p>
+                    <h3 class="service-card-title">${escapeHtml(b.business_name)}</h3>
+                    <p class="service-card-owner">Owner: ${escapeHtml(b.full_name)}</p>
                 </div>
-                <div class="service-card-rating"><i data-lucide="star"></i><span>${b.average_rating || '0.0'}</span></div>
+                <div class="service-card-rating"><i data-lucide="star"></i><span>${escapeHtml(b.average_rating || '0.0')}</span></div>
             </div>
             <div class="service-card-footer">
-                <span class="service-card-category">${b.business_category || 'Service'}</span>
+                <span class="service-card-category">${escapeHtml(b.business_category || 'Service')}</span>
                 <div class="member-actions" style="flex-direction: column; align-items: flex-end; gap: 8px;">
-                    <div class="member-detail" style="font-weight: 600;">${b.phone}</div>
-                    <button class="btn-primary" onclick="openAssignWorkModal('${b.business_name}', ${b.id})" style="max-width: 150px; margin: 0; padding: 8px 12px; font-size: 13px;">Assign Work</button>
+                    <div class="member-detail" style="font-weight: 600;">${escapeHtml(b.phone)}</div>
+                    <button class="btn-primary" data-name="${escapeHtml(b.business_name)}" onclick="openAssignWorkModal(this.dataset.name, ${Number(b.id)})" style="max-width: 150px; margin: 0; padding: 8px 12px; font-size: 13px;">Assign Work</button>
                 </div>
             </div>
         </div>

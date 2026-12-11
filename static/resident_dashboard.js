@@ -1,6 +1,16 @@
-// Paste your Resident Dashboard JavaScript here
+// Resident Dashboard JavaScript
 let navigationHistory = ['resident-dashboard-view'];
 let currentView = 'resident-dashboard-view';
+
+function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 
 function initHomeLinkNav() {
     const brandLink = document.querySelector('.brand');
@@ -66,8 +76,8 @@ function loadActivityLogs() {
                 const list = document.querySelector('.activity-list');
                 if (list && data.activities.length > 0) {
                     list.innerHTML = data.activities.slice(0, 5).map(act => {
-                        const statusClass = getStatusClass(act.action);
-                        return `<li><span class="activity-item-status ${statusClass}">${act.action}</span> ${act.description}</li>`;
+                        const statusClass = getStatusClass(act.action || '');
+                        return `<li><span class="activity-item-status ${statusClass}">${escapeHtml(act.action)}</span> ${escapeHtml(act.description)}</li>`;
                     }).join('');
                 } else if (list) {
                     list.innerHTML = '<li style="text-align:center;color:#999;padding:20px;">No recent activity</li>';
@@ -113,12 +123,12 @@ function updateDuesList() {
         <div class="history-item" style="margin-bottom:12px;">
             <div class="history-icon service"><i data-lucide="alert-circle"></i></div>
             <div class="history-info">
-                <div class="history-title">Service from ${due.provider}</div>
-                <div class="history-date">${due.date}</div>
+                <div class="history-title">Service from ${escapeHtml(due.provider)}</div>
+                <div class="history-date">${escapeHtml(due.date)}</div>
             </div>
             <div class="history-details">
-                <div class="history-amount">₹${due.amount}</div>
-                <button class="btn-download" onclick="handlePaymentForDue(${idx})"><i data-lucide="check"></i> Pay</button>
+                <div class="history-amount">₹${escapeHtml(due.amount)}</div>
+                <button class="btn-download" onclick="handlePaymentForDue(${Number(idx)})"><i data-lucide="check"></i> Pay</button>
             </div>
         </div>
     `).join('');
@@ -270,8 +280,8 @@ function loadFamilyMembers() {
                 } else {
                     list.innerHTML = data.family_members.map(m => `
                         <li style="margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center;">
-                            <span>${m.name} (${m.relationship})${m.age ? ', Age: ' + m.age : ''}</span>
-                            <button style="background: none; border: none; color: #e74c3c; cursor: pointer; font-size: 12px;" onclick="deleteFamilyMember(${m.id})">Remove</button>
+                            <span>${escapeHtml(m.name)} (${escapeHtml(m.relationship)})${m.age ? ', Age: ' + escapeHtml(m.age) : ''}</span>
+                            <button style="background: none; border: none; color: #e74c3c; cursor: pointer; font-size: 12px;" onclick="deleteFamilyMember(${Number(m.id)})">Remove</button>
                         </li>
                     `).join('');
                 }
@@ -291,8 +301,8 @@ function loadVehicles() {
                 } else {
                     list.innerHTML = data.vehicles.map(v => `
                         <li style="margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center;">
-                            <span>${v.vehicle_type} - ${v.vehicle_number}${v.vehicle_model ? ' (' + v.vehicle_model + ')' : ''}</span>
-                            <button style="background: none; border: none; color: #e74c3c; cursor: pointer; font-size: 12px;" onclick="deleteVehicle(${v.id})">Remove</button>
+                            <span>${escapeHtml(v.vehicle_type)} - ${escapeHtml(v.vehicle_number)}${v.vehicle_model ? ' (' + escapeHtml(v.vehicle_model) + ')' : ''}</span>
+                            <button style="background: none; border: none; color: #e74c3c; cursor: pointer; font-size: 12px;" onclick="deleteVehicle(${Number(v.id)})">Remove</button>
                         </li>
                     `).join('');
                 }
@@ -525,6 +535,8 @@ function showServiceProvidersPage() {
 }
 
 function loadResidentMaintenanceRequests() {
+    renderPrivateRequests();
+    renderPublicRequests();
     fetch('/api/maintenance-requests')
         .then(res => res.json())
         .then(data => {
@@ -556,20 +568,20 @@ function displayResidentRequests(requests) {
         const dateStr = date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
         
         return `
-            <div class="request-card" data-id="${r.id}">
+            <div class="request-card" data-id="${Number(r.id)}">
                 <div class="request-header">
-                    <h4>${r.title}</h4>
+                    <h4>${escapeHtml(r.title)}</h4>
                     <div class="request-actions">
-                        <span class="status-badge ${statusClass}">${r.status.replace('_', ' ')}</span>
-                        <button class="btn-delete-request" onclick="deleteMaintenanceRequest(${r.id}, '${r.title.replace(/'/g, "\\'")}')" title="Delete request">
+                        <span class="status-badge ${statusClass}">${escapeHtml((r.status || '').replace('_', ' '))}</span>
+                        <button class="btn-delete-request" data-title="${escapeHtml(r.title)}" onclick="deleteMaintenanceRequest(${Number(r.id)}, this.dataset.title)" title="Delete request">
                             <i data-lucide="trash-2"></i>
                         </button>
                     </div>
                 </div>
-                <p class="request-desc">${r.description}</p>
+                <p class="request-desc">${escapeHtml(r.description)}</p>
                 <div class="request-footer">
-                    <span class="request-date">${dateStr}</span>
-                    ${r.assigned_business_name ? `<span class="assigned-to">Assigned: ${r.assigned_business_name}</span>` : ''}
+                    <span class="request-date">${escapeHtml(dateStr)}</span>
+                    ${r.assigned_business_name ? `<span class="assigned-to">Assigned: ${escapeHtml(r.assigned_business_name)}</span>` : ''}
                 </div>
             </div>
         `;
@@ -612,7 +624,7 @@ function loadResidentVisitors() {
 }
 
 function displayResidentVisitors(visitors) {
-    const container = document.getElementById('resident-visitors-list');
+    const container = document.getElementById('visitor-history-grid') || document.getElementById('resident-visitors-list');
     if (!container) return;
     
     if (visitors.length === 0) {
@@ -621,20 +633,21 @@ function displayResidentVisitors(visitors) {
     }
     
     container.innerHTML = visitors.map(v => {
-        const date = new Date(v.entry_time);
-        const dateStr = date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-        const statusClass = v.permission_status === 'approved' ? 'status-approved' : (v.permission_status === 'pending' ? 'status-pending' : 'status-denied');
+        const date = v.entry_time ? new Date(v.entry_time) : null;
+        const dateStr = date ? date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : (v.expected_date ? `${v.expected_date} ${v.expected_time || ''}`.trim() : 'Scheduled');
+        const statusClass = v.permission_status === 'approved' || v.permission_status === 'allowed' ? 'status-approved' : (v.permission_status === 'pending' ? 'status-pending' : 'status-denied');
+        const name = v.visitor_name || 'Visitor';
         
         return `
             <div class="visitor-card">
                 <div class="visitor-info">
-                    <div class="visitor-avatar">${v.visitor_name.charAt(0).toUpperCase()}</div>
+                    <div class="visitor-avatar">${escapeHtml(name.charAt(0).toUpperCase())}</div>
                     <div>
-                        <div class="visitor-name">${v.visitor_name}</div>
-                        <div class="visitor-detail">${v.purpose} | ${dateStr}</div>
+                        <div class="visitor-name">${escapeHtml(name)}</div>
+                        <div class="visitor-detail">${escapeHtml(v.purpose || 'Visit')} | ${escapeHtml(dateStr)}</div>
                     </div>
                 </div>
-                <span class="visitor-status ${statusClass}">${v.permission_status}</span>
+                <span class="visitor-status ${statusClass}">${escapeHtml(v.permission_status)}</span>
             </div>
         `;
     }).join('');
@@ -652,7 +665,7 @@ function loadResidentPayments() {
 }
 
 function displayResidentPayments(payments) {
-    const container = document.getElementById('resident-payments-list');
+    const container = document.getElementById('payment-history-list') || document.getElementById('resident-payments-list');
     if (!container) return;
     
     if (payments.length === 0) {
@@ -662,20 +675,20 @@ function displayResidentPayments(payments) {
     
     container.innerHTML = payments.map(p => {
         const statusClass = p.status === 'paid' ? 'status-paid' : 'status-pending';
-        const dueDate = p.due_date ? new Date(p.due_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'N/A';
+        const dueDate = p.due_date ? escapeHtml(p.due_date) : 'N/A';
         
         return `
             <div class="payment-card ${p.status === 'pending' ? 'payment-pending' : ''}">
                 <div class="payment-info">
-                    <h4>${p.description || 'Society Maintenance'}</h4>
+                    <h4>${escapeHtml(p.description || 'Society Maintenance')}</h4>
                     <p>Due: ${dueDate}</p>
                 </div>
                 <div class="payment-amount">
-                    <span class="amount">₹${p.amount}</span>
+                    <span class="amount">₹${escapeHtml(p.amount)}</span>
                     <span class="status-badge ${statusClass}">${p.status === 'paid' ? 'Paid' : 'Pending'}</span>
                 </div>
                 ${p.status === 'pending' ? `
-                    <button class="btn-pay" onclick="payNow(${p.id})">Pay Now</button>
+                    <button class="btn-pay" onclick="payNow(${Number(p.id)})">Pay Now</button>
                 ` : ''}
             </div>
         `;
@@ -715,10 +728,10 @@ function displayResidentAnnouncements(announcements) {
                     <i data-lucide="megaphone"></i>
                 </div>
                 <div class="announcement-content">
-                    <div class="announcement-title">${a.title}</div>
-                    <div class="announcement-date">${dateStr}</div>
+                    <div class="announcement-title">${escapeHtml(a.title)}</div>
+                    <div class="announcement-date">${escapeHtml(dateStr)}</div>
                     <div class="announcement-body">
-                        <p>${a.content}</p>
+                        <p>${escapeHtml(a.content)}</p>
                     </div>
                 </div>
             </div>
@@ -739,6 +752,17 @@ function loadBusinessesForReview() {
 }
 
 function displayBusinessesForReview(businesses) {
+    const selectEl = document.getElementById('review-business-id');
+    if (selectEl) {
+        if (businesses.length === 0) {
+            selectEl.innerHTML = '<option value="">No businesses in your society yet</option>';
+        } else {
+            selectEl.innerHTML = businesses.map(b =>
+                `<option value="${Number(b.id)}">${escapeHtml(b.business_name)} (${escapeHtml(b.business_category || 'Service')})</option>`
+            ).join('');
+        }
+    }
+
     const container = document.getElementById('businesses-review-list');
     if (!container) return;
     
@@ -747,19 +771,21 @@ function displayBusinessesForReview(businesses) {
         return;
     }
     
-    container.innerHTML = businesses.map(b => `
-        <div class="business-card" onclick="openReviewModal(${b.id}, '${b.business_name}')">
-            <div class="business-avatar">${b.business_name.charAt(0).toUpperCase()}</div>
+    container.innerHTML = businesses.map(b => {
+        const bName = b.business_name || 'Business';
+        return `
+        <div class="business-card" data-name="${escapeHtml(bName)}" onclick="openReviewModal(${Number(b.id)}, this.dataset.name)">
+            <div class="business-avatar">${escapeHtml(bName.charAt(0).toUpperCase())}</div>
             <div class="business-info">
-                <div class="business-name">${b.business_name}</div>
-                <div class="business-category">${b.business_category}</div>
+                <div class="business-name">${escapeHtml(bName)}</div>
+                <div class="business-category">${escapeHtml(b.business_category || 'Service')}</div>
             </div>
             <div class="business-rating">
                 <i data-lucide="star" class="star-filled"></i>
-                <span>${b.avg_rating ? b.avg_rating.toFixed(1) : 'N/A'}</span>
+                <span>${b.average_rating ? Number(b.average_rating).toFixed(1) : 'N/A'}</span>
             </div>
         </div>
-    `).join('');
+    `;}).join('');
     lucide.createIcons();
 }
 
@@ -795,16 +821,16 @@ function displayServiceProviders(providers) {
         const category = (p.business_category || 'other').toLowerCase();
         const tagClass = categoryColors[category] || 'tag-blue';
         return `
-            <div class="provider-card category-${category.replace(/\s+/g, '-')}">
+            <div class="provider-card category-${escapeHtml(category.replace(/[^a-z0-9-]/g, '-'))}">
                 <div class="provider-body">
-                    <div class="provider-tag ${tagClass}">${p.business_category || 'Service'}</div>
-                    <h3 class="provider-name">${p.business_name}</h3>
-                    <p class="provider-owner">Owner: ${p.full_name || 'N/A'}</p>
-                    <div class="provider-contact"><i data-lucide="phone"></i> ${p.phone || 'N/A'}</div>
+                    <div class="provider-tag ${tagClass}">${escapeHtml(p.business_category || 'Service')}</div>
+                    <h3 class="provider-name">${escapeHtml(p.business_name)}</h3>
+                    <p class="provider-owner">Owner: ${escapeHtml(p.full_name || 'N/A')}</p>
+                    <div class="provider-contact"><i data-lucide="phone"></i> ${escapeHtml(p.phone || 'N/A')}</div>
                 </div>
                 <div class="provider-footer">
-                    <div class="provider-rating"><i data-lucide="star" fill="#ffc107" stroke="#ffc107"></i> ${p.avg_rating ? p.avg_rating.toFixed(1) : 'N/A'}</div>
-                    <button class="btn-assign" onclick="openAssignmentModal(${p.id}, '${p.business_name.replace(/'/g, "\\'")}', '${(p.business_category || 'Service').replace(/'/g, "\\'")}')">Assign Work</button>
+                    <div class="provider-rating"><i data-lucide="star" fill="#ffc107" stroke="#ffc107"></i> ${p.average_rating ? Number(p.average_rating).toFixed(1) : 'N/A'}</div>
+                    <button class="btn-assign" data-name="${escapeHtml(p.business_name)}" data-cat="${escapeHtml(p.business_category || 'Service')}" onclick="openAssignmentModal(${Number(p.id)}, this.dataset.name, this.dataset.cat)">Assign Work</button>
                 </div>
             </div>
         `;
@@ -837,16 +863,16 @@ function displayResidentChatGroups(groups) {
     }
     
     container.innerHTML = groups.map(g => `
-        <div class="chat-list-item" onclick="openChat('${g.name}', ${g.id})">
+        <div class="chat-list-item" data-name="${escapeHtml(g.name)}" onclick="openChat(this.dataset.name, ${Number(g.id)})">
             <div class="chat-icon" style="background-color: ${g.group_type === 'society' ? 'var(--green-bg)' : 'var(--blue-bg)'}; color: ${g.group_type === 'society' ? 'var(--brand)' : 'var(--blue)'};">
                 <i data-lucide="${g.group_type === 'society' ? 'users' : 'message-circle'}"></i>
             </div>
             <div class="chat-info">
-                <div class="chat-group-name">${g.name}</div>
-                <div class="chat-last-message">${g.last_message || 'Start the conversation!'}</div>
+                <div class="chat-group-name">${escapeHtml(g.name)}</div>
+                <div class="chat-last-message">${escapeHtml(g.last_message || 'Start the conversation!')}</div>
             </div>
             <div class="chat-meta">
-                <div class="chat-time">${g.last_time ? getTimeAgo(new Date(g.last_time)) : ''}</div>
+                <div class="chat-time">${g.last_time ? escapeHtml(getTimeAgo(new Date(g.last_time))) : ''}</div>
             </div>
         </div>
     `).join('');
@@ -893,10 +919,10 @@ function displayChatMessages(messages) {
         
         return `
             <div class="chat-message ${isOwn ? 'sent' : 'received'}">
-                ${!isOwn ? `<div class="message-sender">${m.sender_name}</div>` : ''}
+                ${!isOwn ? `<div class="message-sender">${escapeHtml(m.sender_name)}</div>` : ''}
                 <div class="message-bubble">
-                    <div class="message-text">${m.message}</div>
-                    <span class="message-time">${timeStr}</span>
+                    <div class="message-text">${escapeHtml(m.message)}</div>
+                    <span class="message-time">${escapeHtml(timeStr)}</span>
                 </div>
             </div>
         `;
@@ -953,7 +979,7 @@ function closeChatView() {
         chatRefreshInterval = null;
     }
     currentChatGroupId = null;
-    showChatPage();
+    showResidentsChatPage();
 }
 
 function showMyProfilePage() {
@@ -1051,15 +1077,15 @@ function renderPrivateRequests() {
                             <div class="profile-pic-placeholder-sm" style="background-color: #eaf2ff;">P</div>
                             <div>
                                 <span class="request-user">Your Request</span>
-                                <span class="request-flat">${req.title}</span>
+                                <span class="request-flat">${escapeHtml(req.title)}</span>
                             </div>
-                            <span class="request-status status-${req.status || 'pending'}">${req.status || 'Pending'}</span>
+                            <span class="request-status status-${escapeHtml(req.status || 'pending')}">${escapeHtml(req.status || 'Pending')}</span>
                         </div>
                         <div class="request-body">
-                            <p>${req.description}</p>
+                            <p>${escapeHtml(req.description)}</p>
                         </div>
                         <div class="request-actions">
-                            ${req.assigned_business_name ? `<span style="font-size:12px; color:var(--brand);">Assigned to: ${req.assigned_business_name}</span>` : '<span style="font-size:12px; color:var(--muted);">Not assigned</span>'}
+                            ${req.assigned_business_name ? `<span style="font-size:12px; color:var(--brand);">Assigned to: ${escapeHtml(req.assigned_business_name)}</span>` : '<span style="font-size:12px; color:var(--muted);">Not assigned</span>'}
                         </div>
                     </div>
                 `).join('');
@@ -1090,14 +1116,14 @@ function renderPublicRequests() {
                             <div class="request-header">
                                 <div class="profile-pic-placeholder-sm" style="background-color: #eaf2ff;">R</div>
                                 <div>
-                                    <span class="request-user">Flat ${req.flat_number || 'N/A'}</span>
-                                    <span class="request-flat">${dateStr}</span>
+                                    <span class="request-user">Flat ${escapeHtml(req.flat_number || 'N/A')}</span>
+                                    <span class="request-flat">${escapeHtml(dateStr)}</span>
                                 </div>
-                                <span class="request-status status-${req.status || 'pending'}">${(req.status || 'Open').replace('_', ' ')}</span>
+                                <span class="request-status status-${escapeHtml(req.status || 'pending')}">${escapeHtml((req.status || 'Open').replace('_', ' '))}</span>
                             </div>
                             <div class="request-body">
-                                <h4>${req.title}</h4>
-                                <p>${req.description}</p>
+                                <h4>${escapeHtml(req.title)}</h4>
+                                <p>${escapeHtml(req.description)}</p>
                             </div>
                             <div class="request-actions">
                                 ${req.engaged ? '<span style="font-size:12px; color:var(--brand);">Engaged</span>' : ''}
@@ -1141,9 +1167,9 @@ function loadPublicReviews() {
                             </div>
                             <div class="review-rating" style="color: var(--orange); font-size: 16px;">${stars}</div>
                             <div class="review-body">
-                                <p>${r.review_text}</p>
+                                <p>${escapeHtml(r.review_text)}</p>
                             </div>
-                            ${r.business_comment ? `<div class="review-reply"><strong>Business Reply:</strong> ${r.business_comment}</div>` : ''}
+                            ${r.business_comment ? `<div class="review-reply"><strong>Business Reply:</strong> ${escapeHtml(r.business_comment)}</div>` : ''}
                         </div>
                     `;
                 }).join('');
@@ -1210,10 +1236,10 @@ function openAssignmentModal(businessId, providerName, type) {
                         const div = document.createElement('label');
                         div.className = 'selection-label';
                         div.innerHTML = `
-                            <input type="radio" name="jobId" value="${req.id}" class="selection-radio">
+                            <input type="radio" name="jobId" value="${Number(req.id)}" class="selection-radio">
                             <div>
-                                <div style="font-weight:600; font-size:14px;">${req.title}</div>
-                                <div style="font-size:12px; color:#666;">${req.description ? req.description.substring(0, 50) + '...' : ''}</div>
+                                <div style="font-weight:600; font-size:14px;">${escapeHtml(req.title)}</div>
+                                <div style="font-size:12px; color:#666;">${escapeHtml(req.description ? req.description.substring(0, 50) + '...' : '')}</div>
                             </div>
                         `;
                         list.appendChild(div);
@@ -1364,6 +1390,14 @@ function handleFormSubmit(event, successMsg) {
             return;
         }
         
+        const selectedBusiness = parseInt(document.getElementById('review-business-id')?.value, 10);
+        if (!selectedBusiness) {
+            btn.classList.remove('loading');
+            btn.innerText = originalText;
+            showToast('Please select a business to review', 'error');
+            return;
+        }
+        
         fetch('/api/reviews', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -1371,7 +1405,7 @@ function handleFormSubmit(event, successMsg) {
                 rating: rating,
                 review_text: desc,
                 category: category,
-                business_id: 1
+                business_id: selectedBusiness
             })
         })
         .then(res => res.json())
@@ -1407,6 +1441,7 @@ function handleFormSubmit(event, successMsg) {
     const visitorNameInput = form.querySelector('#visitor-name');
     if (visitorNameInput) {
         const visitorName = visitorNameInput.value;
+        const visitorPhone = form.querySelector('#visitor-phone')?.value || 'N/A';
         const visitorType = form.querySelector('#visitor-type').value;
         const expectedDate = form.querySelector('#visitor-date').value;
         const expectedTime = form.querySelector('#visitor-time').value;
@@ -1416,7 +1451,9 @@ function handleFormSubmit(event, successMsg) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 visitor_name: visitorName,
+                visitor_phone: visitorPhone,
                 visitor_type: visitorType,
+                purpose: visitorType,
                 expected_date: expectedDate,
                 expected_time: expectedTime
             })
@@ -1470,7 +1507,7 @@ function showToast(msg, type) {
     const container = document.getElementById('toastContainer');
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
-    toast.innerHTML = `<div class="toast-content"><div class="toast-title">${type === 'success' ? 'Success' : 'Error'}</div><div class="toast-msg">${msg}</div></div>`;
+    toast.innerHTML = `<div class="toast-content"><div class="toast-title">${type === 'success' ? 'Success' : 'Error'}</div><div class="toast-msg">${escapeHtml(msg)}</div></div>`;
     container.appendChild(toast);
     setTimeout(() => toast.classList.add('show'), 10);
     setTimeout(() => { toast.classList.remove('show'); setTimeout(() => toast.remove(), 300); }, 3000);
@@ -1929,7 +1966,7 @@ function addResidentActivity(text) {
     if (!list) return;
     const time = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
     const li = document.createElement('li');
-    li.innerHTML = `<i data-lucide="check-circle" class="activity-icon-sm" style="color: var(--brand);"></i><span class="activity-text">${text}</span><span class="activity-timestamp">${time}</span>`;
+    li.innerHTML = `<i data-lucide="check-circle" class="activity-icon-sm" style="color: var(--brand);"></i><span class="activity-text">${escapeHtml(text)}</span><span class="activity-timestamp">${escapeHtml(time)}</span>`;
     list.insertBefore(li, list.firstChild);
     lucide.createIcons({nodes: [li.querySelector('i')]});
 }
@@ -1939,7 +1976,7 @@ function addResidentNotification(title, message) {
     if (!list) return;
     const li = document.createElement('li');
     li.style.cssText = 'padding: 12px; border-bottom: 1px solid var(--glass); cursor: pointer;';
-    li.innerHTML = `<strong>${title}</strong><br><small style="color: var(--muted);">${message}</small>`;
+    li.innerHTML = `<strong>${escapeHtml(title)}</strong><br><small style="color: var(--muted);">${escapeHtml(message)}</small>`;
     list.insertBefore(li, list.firstChild);
 }
 
@@ -1953,8 +1990,8 @@ function loadResidentDashboard() {
                     list.innerHTML = data.activities.slice(0, 5).map(act => `
                         <li>
                             <i data-lucide="activity" class="activity-icon-sm" style="color: var(--brand);"></i>
-                            <span class="activity-text">${act.description}</span>
-                            <span class="activity-timestamp">${new Date(act.timestamp).toLocaleTimeString()}</span>
+                            <span class="activity-text">${escapeHtml(act.description)}</span>
+                            <span class="activity-timestamp">${new Date(act.created_at || act.timestamp).toLocaleTimeString()}</span>
                         </li>
                     `).join('');
                     lucide.createIcons();

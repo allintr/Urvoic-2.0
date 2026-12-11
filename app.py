@@ -6,6 +6,9 @@ from flask_socketio import SocketIO, emit, join_room, leave_room
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.middleware.proxy_fix import ProxyFix
 import os
+import secrets
+import smtplib
+from email.message import EmailMessage
 from dotenv import load_dotenv
 from datetime import timedelta, datetime
 import qrcode
@@ -42,12 +45,17 @@ app.wsgi_app = ProxyFix(
     app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1
 )
 
-app.config['SECRET_KEY'] = os.environ.get(
-    'SECRET_KEY', 'urvoic-secret-key-change-in-production')
+_secret_key = os.environ.get('SECRET_KEY')
+if not _secret_key:
+    print("⚠️  SECRET_KEY not set in environment; generating ephemeral key for this process.")
+    _secret_key = secrets.token_hex(32)
+
+app.config['SECRET_KEY'] = _secret_key
 app.config['SQLALCHEMY_DATABASE_URI'] = DATABASE_URL
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-app.config['SQLALCHEMY_POOL_SIZE'] = 5
-app.config['SQLALCHEMY_MAX_OVERFLOW'] = 5
+if not DATABASE_URL.startswith('sqlite'):
+    app.config['SQLALCHEMY_POOL_SIZE'] = 5
+    app.config['SQLALCHEMY_MAX_OVERFLOW'] = 5
 app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=7)
 app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 0
 
@@ -58,12 +66,72 @@ def add_header(response):
     response.headers['Expires'] = '0'
     return response
 
+_raw_origins = os.environ.get('ALLOWED_ORIGINS', 'http://localhost:5000,http://127.0.0.1:5000')
+ALLOWED_ORIGINS = [o.strip() for o in _raw_origins.split(',') if o.strip()]
+
 db = SQLAlchemy(app)
-CORS(app)
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
+CORS(app, origins=ALLOWED_ORIGINS, supports_credentials=True)
+socketio = SocketIO(app, cors_allowed_origins=ALLOWED_ORIGINS, async_mode='threading')
 login_manager = LoginManager()
 login_manager.init_app(app)
 login_manager.login_view = 'index'
+
+_UNAPPROVED_EXEMPT_PATHS = {
+    '/api/login',
+    '/api/signup',
+    '/api/logout',
+    '/api/forgot-password',
+    '/api/reset-password',
+    '/api/register-society',
+    '/api/societies',
+}
+
+
+@app.before_request
+def enforce_approved_account():
+    if current_user.is_authenticated and not current_user.is_approved:
+        if request.path.startswith('/api/') and request.path not in _UNAPPROVED_EXEMPT_PATHS:
+            return jsonify({'success': False, 'message': 'Account pending admin approval'}), 403
+
+
+def is_guard_user(user):
+    return bool(user and (user.role == 'guard' or user.user_type == 'guard'))
+
+
+def business_serves_society(business, society_name):
+    if not business or business.user_type != 'business' or not society_name:
+        return False
+    if BusinessSociety.query.filter_by(business_id=business.id, society_name=society_name).first():
+        return True
+    if business.society_name:
+        societies = [s.strip() for s in business.society_name.split(',') if s.strip()]
+        return society_name in societies
+    return False
+
+
+def send_password_reset_email(to_email, token):
+    smtp_host = os.environ.get('SMTP_HOST')
+    smtp_user = os.environ.get('SMTP_USER')
+    smtp_password = os.environ.get('SMTP_PASSWORD')
+    smtp_port = int(os.environ.get('SMTP_PORT', 587))
+    smtp_from = os.environ.get('SMTP_FROM') or smtp_user
+
+    if not (smtp_host and smtp_user and smtp_password):
+        print(f"⚠️  SMTP not configured; password reset email not sent for {to_email}.")
+        return False
+
+    msg = EmailMessage()
+    msg['Subject'] = 'Urvoic Password Reset Token'
+    msg['From'] = smtp_from
+    msg['To'] = to_email
+    msg.set_content(
+        f"Use this token within 1 hour to reset your Urvoic password:\n\n{token}\n"
+    )
+    with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
+        server.starttls()
+        server.login(smtp_user, smtp_password)
+        server.send_message(msg)
+    return True
 
 
 @app.context_processor
@@ -381,22 +449,43 @@ def index():
 
 @app.route('/api/signup', methods=['POST'])
 def signup():
-    data = request.get_json()
+    data = request.get_json() or {}
+    email = (data.get('email') or '').strip()
+    password = data.get('password') or ''
+    full_name = (data.get('full_name') or '').strip()
+    phone = (data.get('phone') or '').strip()
+    requested_user_type = (data.get('user_type') or '').strip()
+    requested_role = (data.get('role') or 'resident').strip()
 
-    if User.query.filter_by(email=data['email']).first():
+    if not email or not password or not full_name or requested_user_type not in ('resident', 'guard', 'business'):
+        return jsonify({'success': False, 'message': 'Invalid or missing signup fields'}), 400
+
+    if User.query.filter_by(email=email).first():
         return jsonify({'success': False, 'message': 'Email already registered'}), 400
 
-    is_approved = data['user_type'] == 'business'
+    if requested_user_type == 'business':
+        user_type = 'business'
+        role = 'business'
+        is_approved = True
+    elif requested_user_type == 'guard' or requested_role == 'guard':
+        user_type = 'resident'
+        role = 'guard'
+        is_approved = False
+    else:
+        user_type = 'resident'
+        role = 'resident'
+        is_approved = False
     
     # --- FIX: Clean & Uppercase Flat Number ---
     clean_flat = data.get('flat_number', '').strip().upper() if data.get('flat_number') else None
     clean_society = data.get('society_name', '').strip() if data.get('society_name') else None
 
-    user = User(email=data['email'],
-                full_name=data['full_name'],
-                phone=data['phone'],
-                user_type=data['user_type'],
-                role=data.get('role', 'resident'),
+    user = User(email=email,
+                full_name=full_name,
+                phone=phone,
+                user_type=user_type,
+                role=role,
+                is_main_admin=False,
                 society_name=clean_society,
                 flat_number=clean_flat,         # Using cleaned version
                 business_name=data.get('business_name'),
@@ -404,7 +493,7 @@ def signup():
                 business_description=data.get('business_description'),
                 business_address=data.get('business_address'),
                 is_approved=is_approved)
-    user.set_password(data['password'])
+    user.set_password(password)
 
     db.session.add(user)
     db.session.commit()
@@ -477,11 +566,10 @@ def logout():
 
 @app.route('/api/forgot-password', methods=['POST'])
 def forgot_password():
-    import secrets
-    data = request.get_json()
-    email = data.get('email')
+    data = request.get_json() or {}
+    email = (data.get('email') or '').strip()
     
-    user = User.query.filter_by(email=email).first()
+    user = User.query.filter_by(email=email).first() if email else None
     if not user:
         return jsonify({
             'success': True,
@@ -493,12 +581,14 @@ def forgot_password():
     db.session.add(reset_token)
     db.session.commit()
     
-    reset_link = f"To reset your password, use this token: {token}"
+    try:
+        send_password_reset_email(user.email, token)
+    except Exception as exc:
+        print(f"⚠️  Failed to send password reset email: {exc}")
     
     return jsonify({
         'success': True,
-        'message': 'If an account exists with this email, a reset link has been sent.',
-        'debug_token': token
+        'message': 'If an account exists with this email, a reset link has been sent.'
     })
 
 
@@ -1084,25 +1174,36 @@ def get_businesses():
 @app.route('/api/reviews', methods=['POST'])
 @login_required
 def create_review():
-    data = request.get_json()
+    data = request.get_json() or {}
     
-    business = User.query.get(data['business_id'])
+    business = User.query.get(data.get('business_id'))
     if not business or business.user_type != 'business':
         return jsonify({
             'success': False,
             'message': 'Business not found'
         }), 404
     
-    if business.society_name != current_user.society_name:
+    if not business_serves_society(business, current_user.society_name):
         return jsonify({
             'success': False,
             'message': 'Unauthorized'
         }), 403
     
+    try:
+        rating = int(data.get('rating', 0))
+    except (TypeError, ValueError):
+        rating = 0
+    review_text = (data.get('review_text') or '').strip()
+    if rating < 1 or rating > 5 or not review_text:
+        return jsonify({
+            'success': False,
+            'message': 'Rating (1-5) and review text are required'
+        }), 400
+
     review = Review(
-        rating=data['rating'],
-        review_text=data['review_text'],
-        business_id=data['business_id'],
+        rating=rating,
+        review_text=review_text,
+        business_id=business.id,
         created_by_id=current_user.id,
         society_name=current_user.society_name
     )
@@ -1127,28 +1228,39 @@ def get_reviews():
     query = Review.query
     if business_id:
         business = User.query.get(business_id)
-        if not business or business.society_name != current_user.society_name:
+        if not business or (
+            business.id != current_user.id
+            and not business_serves_society(business, current_user.society_name)
+        ):
             return jsonify({
                 'success': False,
                 'message': 'Unauthorized'
             }), 403
         query = query.filter_by(business_id=business_id)
+    elif current_user.user_type == 'business':
+        query = query.filter_by(business_id=current_user.id)
     else:
         query = query.filter_by(society_name=current_user.society_name)
     
     reviews = query.order_by(Review.created_at.desc()).all()
     
-    return jsonify({
-        'success': True,
-        'reviews': [{
+    review_list = []
+    for review in reviews:
+        reviewer = User.query.get(review.created_by_id)
+        review_list.append({
             'id': review.id,
             'rating': review.rating,
             'review_text': review.review_text,
             'business_id': review.business_id,
             'created_by_id': review.created_by_id,
+            'reviewer_name': reviewer.full_name if reviewer else 'Resident',
             'business_comment': review.business_comment,
             'created_at': review.created_at.isoformat() if review.created_at else None
-        } for review in reviews]
+        })
+
+    return jsonify({
+        'success': True,
+        'reviews': review_list
     })
 
 
@@ -1937,11 +2049,11 @@ def pre_approve_visitor():
             'message': 'Unauthorized'
         }), 403
     
-    data = request.get_json()
+    data = request.get_json() or {}
     
     visitor = VisitorLog(
         visitor_name=data['visitor_name'],
-        visitor_phone=data['visitor_phone'],
+        visitor_phone=data.get('visitor_phone') or 'N/A',
         visitor_id_type=data.get('visitor_id_type'),
         visitor_id_number=data.get('visitor_id_number'),
         purpose=data.get('purpose'),
@@ -1949,6 +2061,9 @@ def pre_approve_visitor():
         society_name=current_user.society_name,
         guard_id=None,
         resident_id=current_user.id,
+        is_pre_approved=True,
+        expected_date=data.get('expected_date'),
+        expected_time=data.get('expected_time'),
         is_pre_approved_service=data.get('is_service_provider', False),
         service_provider_name=data.get('service_provider_name'),
         status='pre_approved',
@@ -1972,13 +2087,13 @@ def pre_approve_visitor():
 def generate_visitor_qr_code(visitor_id):
     visitor = VisitorLog.query.get(visitor_id)
     
-    if not visitor:
+    if not visitor or visitor.society_name != current_user.society_name:
         return jsonify({
             'success': False,
             'message': 'Visitor not found'
         }), 404
     
-    if current_user.user_type == 'resident' and visitor.resident_id != current_user.id:
+    if current_user.role == 'resident' and visitor.resident_id != current_user.id:
         return jsonify({
             'success': False,
             'message': 'Unauthorized'
@@ -2018,13 +2133,13 @@ def generate_visitor_qr_code(visitor_id):
 def get_visitor_qr_code_base64(visitor_id):
     visitor = VisitorLog.query.get(visitor_id)
     
-    if not visitor:
+    if not visitor or visitor.society_name != current_user.society_name:
         return jsonify({
             'success': False,
             'message': 'Visitor not found'
         }), 404
     
-    if current_user.user_type == 'resident' and visitor.resident_id != current_user.id:
+    if current_user.role == 'resident' and visitor.resident_id != current_user.id:
         return jsonify({
             'success': False,
             'message': 'Unauthorized'
@@ -2511,18 +2626,30 @@ def delete_business_society(society_id):
 @app.route('/api/payments', methods=['POST'])
 @login_required
 def create_payment():
-    data = request.get_json()
-    
+    if current_user.role != 'admin' and current_user.user_type != 'business':
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+
+    data = request.get_json() or {}
+    payer_id = data.get('payer_id', current_user.id)
+    payer = User.query.get(payer_id)
+    if not payer:
+        return jsonify({'success': False, 'message': 'Payer not found'}), 404
+
+    if current_user.role == 'admin' and payer.society_name != current_user.society_name:
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    if current_user.user_type == 'business' and not business_serves_society(current_user, payer.society_name):
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+
     payment = Payment(
-        payer_id=data.get('payer_id', current_user.id),
-        payer_name=data.get('payer_name', current_user.full_name),
-        payee_id=data.get('payee_id'),
-        payee_name=data.get('payee_name'),
+        payer_id=payer.id,
+        payer_name=data.get('payer_name', payer.full_name),
+        payee_id=current_user.id if current_user.user_type == 'business' else data.get('payee_id'),
+        payee_name=current_user.business_name or current_user.full_name if current_user.user_type == 'business' else data.get('payee_name'),
         amount=data['amount'],
         payment_type=data['payment_type'],
         payment_method=data.get('payment_method'),
         description=data.get('description'),
-        society_name=current_user.society_name,
+        society_name=payer.society_name,
         status=data.get('status', 'pending'),
         due_date=data.get('due_date'),
         maintenance_request_id=data.get('maintenance_request_id')
@@ -3752,17 +3879,23 @@ def send_bill_to_resident():
     if current_user.user_type != 'business':
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
     
-    data = request.get_json()
+    data = request.get_json() or {}
+    resident = User.query.get(data.get('resident_id'))
+    if not resident or not business_serves_society(current_user, resident.society_name):
+        return jsonify({'success': False, 'message': 'Resident not found or unauthorized'}), 404
     
     payment = Payment(
-        user_id=data.get('resident_id'),
-        society_name=data.get('society_name', current_user.society_name),
+        payer_id=resident.id,
+        payer_name=resident.full_name,
+        payee_id=current_user.id,
+        payee_name=current_user.business_name or current_user.full_name,
+        society_name=resident.society_name,
         payment_type='service',
         description=data.get('description', 'Service charge'),
         amount=float(data.get('amount', 0)),
         status='pending',
-        due_date=datetime.utcnow() + timedelta(days=7),
-        created_by_id=current_user.id
+        due_date=(datetime.utcnow() + timedelta(days=7)).strftime('%Y-%m-%d'),
+        maintenance_request_id=data.get('maintenance_request_id')
     )
     
     db.session.add(payment)
@@ -3886,44 +4019,51 @@ def handle_disconnect():
 
 @socketio.on('join_chat_group')
 def handle_join_group(data):
-    group_id = data.get('group_id')
-    if group_id:
-        join_room(f"chat_{group_id}")
-        emit('user_joined', {'user': current_user.full_name if current_user.is_authenticated else 'Unknown'}, room=f"chat_{group_id}")
+    if not current_user.is_authenticated or not current_user.is_approved:
+        return
+    group_id = (data or {}).get('group_id')
+    group = ChatGroup.query.get(group_id) if group_id else None
+    if not group or group.society_name != current_user.society_name:
+        return
+    join_room(f"chat_{group_id}")
+    emit('user_joined', {'user': current_user.full_name}, room=f"chat_{group_id}")
 
 
 @socketio.on('join_user_room')
 def handle_join_user_room(data):
-    user_id = data.get('user_id')
-    if user_id and hasattr(current_user, 'id') and current_user.is_authenticated:
+    user_id = (data or {}).get('user_id')
+    if user_id and hasattr(current_user, 'id') and current_user.is_authenticated and current_user.is_approved:
         if current_user.id == user_id:
             join_room(f"user_{user_id}")
 
 
 @socketio.on('leave_chat_group')
 def handle_leave_group(data):
-    group_id = data.get('group_id')
+    group_id = (data or {}).get('group_id')
     if group_id:
         leave_room(f"chat_{group_id}")
 
 
 @socketio.on('send_message')
 def handle_send_message(data):
-    if not current_user.is_authenticated:
+    if not current_user.is_authenticated or not current_user.is_approved:
         return
     
-    group_id = data.get('group_id')
-    message_text = data.get('message')
+    group_id = (data or {}).get('group_id')
+    message_text = (data or {}).get('message')
     
     if not group_id or not message_text:
+        return
+
+    group = ChatGroup.query.get(group_id)
+    if not group or group.society_name != current_user.society_name:
         return
     
     chat_message = ChatMessage(
         group_id=group_id,
         sender_id=current_user.id,
         sender_name=current_user.full_name,
-        message=message_text,
-        society_name=current_user.society_name
+        message=message_text
     )
     db.session.add(chat_message)
     db.session.commit()
@@ -3940,9 +4080,6 @@ def handle_send_message(data):
 def emit_notification(user_id, notification_data):
     socketio.emit('notification', notification_data, room=f"user_{user_id}")
 
-
-if __name__ == '__main__':
-    socketio.run(app, host='0.0.0.0', port=5000, debug=True, allow_unsafe_werkzeug=True)
 
 @app.route('/demo_resident')
 def demo_resident():
@@ -3982,7 +4119,7 @@ def create_visitor():
 @login_required
 def approve_visitor(visitor_id):
     visitor = VisitorLog.query.get(visitor_id)
-    if not visitor or visitor.resident_id != current_user.id:
+    if not visitor or visitor.resident_id != current_user.id or visitor.society_name != current_user.society_name:
         return jsonify({'success': False}), 403
     visitor.status = 'approved'
     visitor.permission_status = 'approved'
@@ -3993,7 +4130,7 @@ def approve_visitor(visitor_id):
 @login_required
 def upvote_request(req_id):
     req = MaintenanceRequest.query.get(req_id)
-    if not req:
+    if not req or req.society_name != current_user.society_name:
         return jsonify({'success': False, 'message': 'Request not found'}), 404
     
     existing_upvote = MaintenanceUpvote.query.filter_by(
@@ -4019,15 +4156,20 @@ def upvote_request(req_id):
 @app.route('/api/maintenance-requests/<int:req_id>/comment', methods=['POST'])
 @login_required
 def add_comment(req_id):
-    data = request.get_json()
+    req = MaintenanceRequest.query.get(req_id)
+    if not req or req.society_name != current_user.society_name:
+        return jsonify({'success': False, 'message': 'Request not found'}), 404
+    data = request.get_json() or {}
+    comment_text = (data.get('comment') or '').strip()
+    if not comment_text:
+        return jsonify({'success': False, 'message': 'Comment text is required'}), 400
     comment = MaintenanceComment(
         maintenance_request_id=req_id,
         user_id=current_user.id,
         user_name=current_user.full_name,
-        comment_text=data['comment']
+        comment_text=comment_text
     )
     db.session.add(comment)
-    req = MaintenanceRequest.query.get(req_id)
     req.comments_count = (req.comments_count or 0) + 1
     db.session.commit()
     return jsonify({'success': True})
@@ -4038,7 +4180,8 @@ def approve_user(user_id):
     if current_user.role != 'admin':
         return jsonify({'success': False}), 403
     user = User.query.get(user_id)
-    if not user: return jsonify({'success': False}), 404
+    if not user or user.society_name != current_user.society_name:
+        return jsonify({'success': False}), 404
     user.is_approved = True
     db.session.commit()
     return jsonify({'success': True})
@@ -4046,7 +4189,7 @@ def approve_user(user_id):
 @app.route('/api/guard/visitor-checkin/<int:visitor_id>', methods=['POST'])
 @login_required
 def guard_checkin_visitor(visitor_id):
-    if current_user.user_type != 'guard':
+    if not is_guard_user(current_user):
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
     visitor = VisitorLog.query.get(visitor_id)
     if not visitor or visitor.society_name != current_user.society_name:
@@ -4062,7 +4205,7 @@ def guard_checkin_visitor(visitor_id):
 @app.route('/api/guard/visitor-checkout/<int:visitor_id>', methods=['POST'])
 @login_required
 def guard_checkout_visitor(visitor_id):
-    if current_user.user_type != 'guard':
+    if not is_guard_user(current_user):
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
     visitor = VisitorLog.query.get(visitor_id)
     if not visitor or visitor.society_name != current_user.society_name:
@@ -4134,6 +4277,9 @@ def get_business_earnings():
 @app.route('/api/maintenance-requests/<int:req_id>/comments', methods=['GET'])
 @login_required
 def get_request_comments(req_id):
+    req = MaintenanceRequest.query.get(req_id)
+    if not req or req.society_name != current_user.society_name:
+        return jsonify({'success': False, 'message': 'Request not found'}), 404
     comments = MaintenanceComment.query.filter_by(maintenance_request_id=req_id).order_by(MaintenanceComment.created_at.desc()).all()
     return jsonify({
         'success': True,
@@ -4167,3 +4313,9 @@ def get_public_requests():
             'created_at': r.created_at.isoformat() if r.created_at else None
         } for r in requests]
     })
+
+
+if __name__ == '__main__':
+    _debug = os.environ.get('FLASK_DEBUG', 'false').lower() == 'true'
+    _port = int(os.environ.get('PORT', 5000))
+    socketio.run(app, host='0.0.0.0', port=_port, debug=_debug, allow_unsafe_werkzeug=True)

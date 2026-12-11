@@ -275,6 +275,12 @@
                           </select>
                       </div>
                       <div class="form-group">
+                          <label for="review-business-id">Service / Business</label>
+                          <select id="review-business-id" class="form-input">
+                              <option value="">Loading businesses...</option>
+                          </select>
+                      </div>
+                      <div class="form-group">
                           <label>Your Rating</label>
                           <div class="star-rating-form" id="reviewStarRating">
                               <i data-lucide="star" data-value="1"></i> <i data-lucide="star" data-value="2"></i> <i data-lucide="star" data-value="3"></i> <i data-lucide="star" data-value="4"></i> <i data-lucide="star" data-value="5"></i>
@@ -330,6 +336,10 @@
                           <div class="form-group">
                               <label for="visitor-name">Visitor Name</label>
                               <input type="text" id="visitor-name" class="form-input" placeholder="e.g., Rohan Sharma" required>
+                          </div>
+                          <div class="form-group">
+                              <label for="visitor-phone">Visitor Phone (Optional)</label>
+                              <input type="tel" id="visitor-phone" class="form-input" placeholder="e.g., 9876543210">
                           </div>
                           <div class="form-group">
                               <label for="visitor-type">Visitor Type</label>
@@ -741,6 +751,25 @@
   </div>
   
 </div> 
-<div id="visitor-request-modal" class="modal-overlay" style="z-index: 9999;">\n    <div class="modal-box" style="text-align: center; max-width: 350px;">\n        <div style="background: #e3f2fd; width: 60px; height: 60px; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 15px;">\n            <i data-lucide="bell-ring" style="color: #007bff; width: 30px; height: 30px;"></i>\n        </div>\n        <h3 style="margin-bottom: 5px;">Visitor at Gate!</h3>\n        <p style="color: #666; font-size: 14px; margin-bottom: 20px;">A visitor is requesting entry to your flat.</p>\n        \n        <div style="background: #f8f9fa; padding: 15px; border-radius: 8px; margin-bottom: 20px; text-align: left;">\n            <p style="margin:5px 0;"><strong>Name:</strong> <span id="req-visitor-name">...</span></p>\n            <p style="margin:5px 0;"><strong>Purpose:</strong> <span id="req-visitor-purpose">...</span></p>\n            <p style="margin:5px 0;"><strong>Guard:</strong> <span id="req-guard-name">...</span></p>\n        </div>\n        \n        <div style="display: flex; gap: 10px;">\n            <button onclick="respondToVisitor('deny')" style="flex: 1; padding: 10px; border: 1px solid #dc3545; background: white; color: #dc3545; border-radius: 6px; cursor: pointer; font-weight: 600;">Deny Entry</button>\n            <button onclick="respondToVisitor('allow')" style="flex: 1; padding: 10px; background: #28a745; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">Allow Entry</button>\n        </div>\n    </div>\n</div>
+<div id="visitor-request-modal" class="modal-overlay" style="z-index: 9999;">
+    <div class="modal-box" style="text-align: center; max-width: 350px;">
+        <div style="background: #e3f2fd; width: 60px; height: 60px; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 15px;">
+            <i data-lucide="bell-ring" style="color: #007bff; width: 30px; height: 30px;"></i>
+        </div>
+        <h3 style="margin-bottom: 5px;">Visitor at Gate!</h3>
+        <p style="color: #666; font-size: 14px; margin-bottom: 20px;">A visitor is requesting entry to your flat.</p>
+        
+        <div style="background: #f8f9fa; padding: 15px; border-radius: 8px; margin-bottom: 20px; text-align: left;">
+            <p style="margin:5px 0;"><strong>Name:</strong> <span id="req-visitor-name">...</span></p>
+            <p style="margin:5px 0;"><strong>Purpose:</strong> <span id="req-visitor-purpose">...</span></p>
+            <p style="margin:5px 0;"><strong>Guard:</strong> <span id="req-guard-name">...</span></p>
+        </div>
+        
+        <div style="display: flex; gap: 10px;">
+            <button onclick="respondToVisitor('deny')" style="flex: 1; padding: 10px; border: 1px solid #dc3545; background: white; color: #dc3545; border-radius: 6px; cursor: pointer; font-weight: 600;">Deny Entry</button>
+            <button onclick="respondToVisitor('allow')" style="flex: 1; padding: 10px; background: #28a745; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">Allow Entry</button>
+        </div>
+    </div>
+</div>
 </body>
 </html>

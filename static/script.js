@@ -74,12 +74,22 @@ const notificationPanel = document.getElementById('notificationPanel');
 const notificationOverlay = document.getElementById('notificationOverlay');
 
 // --- Helper Functions ---
+function escapeHtml(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function showToast(msg, type) {
   const container = document.getElementById('toastContainer');
   if (!container) return;
   const toast = document.createElement('div');
   toast.className = `toast ${type}`;
-  toast.innerHTML = `<div class="toast-content"><div class="toast-title">${type === 'success' ? 'Success' : 'Error'}</div><div class="toast-msg">${msg}</div></div>`;
+  toast.innerHTML = `<div class="toast-content"><div class="toast-title">${type === 'success' ? 'Success' : 'Error'}</div><div class="toast-msg">${escapeHtml(msg)}</div></div>`;
   container.appendChild(toast);
   setTimeout(() => toast.classList.add('show'), 10);
   setTimeout(() => { toast.classList.remove('show'); setTimeout(() => toast.remove(), 300); }, 3000);
@@ -324,16 +334,23 @@ function renderSocietyCheckboxList(societies, searchTerm = '') {
 
   listContainer.innerHTML = filtered.map(society => {
     const isChecked = selectedBusinessSocieties.some(s => s.id === society.id);
+    const safeId = Number(society.id);
+    const safeName = escapeHtml(society.name);
+    const safeAddr = escapeHtml(society.address || 'Address not available');
     return `
       <label class="society-checkbox-item">
-        <input type="checkbox" value="${society.id}" data-name="${society.name}" ${isChecked ? 'checked' : ''} onchange="toggleSocietySelection(${society.id}, '${society.name.replace(/'/g, "\\'")}')">
+        <input type="checkbox" value="${safeId}" data-name="${safeName}" ${isChecked ? 'checked' : ''} onchange="handleSocietyCheckboxChange(this)">
         <div class="society-checkbox-info">
-          <div class="society-checkbox-name">${society.name}</div>
-          <div class="society-checkbox-address">${society.address || 'Address not available'}</div>
+          <div class="society-checkbox-name">${safeName}</div>
+          <div class="society-checkbox-address">${safeAddr}</div>
         </div>
       </label>
     `;
   }).join('');
+}
+
+function handleSocietyCheckboxChange(checkbox) {
+  toggleSocietySelection(Number(checkbox.value), checkbox.dataset.name || '');
 }
 
 function toggleSocietySelection(id, name) {
@@ -352,8 +369,8 @@ function renderSelectedSocietiesTags() {
 
   tagsContainer.innerHTML = selectedBusinessSocieties.map(society => `
     <span class="society-tag">
-      ${society.name}
-      <button type="button" class="society-tag-remove" onclick="removeSocietySelection(${society.id})">&times;</button>
+      ${escapeHtml(society.name)}
+      <button type="button" class="society-tag-remove" onclick="removeSocietySelection(${Number(society.id)})">&times;</button>
     </span>
   `).join('');
 }
@@ -621,7 +638,10 @@ function showDemoPopup() {
 }
 
 function visitDemo(type) {
-  window.location.href = `/demo/${type}`;
+  const allowed = ['resident', 'admin', 'guard', 'business'];
+  if (allowed.includes(type)) {
+    window.location.href = `/demo_${type}`;
+  }
 }
 
 // --- Forgot Password ---
@@ -673,9 +693,6 @@ async function requestPasswordReset() {
       showToast(data.message, 'success');
       document.getElementById('forgotStep1').style.display = 'none';
       document.getElementById('forgotStep2').style.display = 'block';
-      if (data.debug_token) {
-        document.getElementById('resetToken').value = data.debug_token;
-      }
     } else {
       showToast(data.message || 'Failed to send reset email', 'error');
     }
@@ -876,7 +893,7 @@ function showSocietyDropdown(input, societies) {
     societies.forEach(society => {
       const item = document.createElement('div');
       item.style.cssText = 'padding:10px;border-bottom:1px solid #eee;cursor:pointer;';
-      item.innerHTML = `<div style="font-weight:600;">${society.name}</div><div style="font-size:12px;color:#888;">${society.address || 'Address not available'}</div>`;
+      item.innerHTML = `<div style="font-weight:600;">${escapeHtml(society.name)}</div><div style="font-size:12px;color:#888;">${escapeHtml(society.address || 'Address not available')}</div>`;
       item.onclick = () => {
         input.value = society.name;
         dropdown.style.display = 'none';
@@ -893,4 +910,8 @@ document.addEventListener('DOMContentLoaded', () => {
     updateActiveForm();
     setupSocietySearch();
     initHistoryNavigation();
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('pending_approval') === '1') {
+      showToast('Your account is pending admin approval.', 'error');
+    }
 });

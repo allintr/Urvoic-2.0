@@ -23,6 +23,12 @@ def get_redirect_url():
         return f'https://{dev_domain}/google_login/callback'
     return None
 
+def _external_url(url):
+    if os.environ.get("FORCE_HTTPS", "").lower() == "true" or os.environ.get("REPLIT_DEV_DOMAIN"):
+        return url.replace("http://", "https://", 1)
+    return url
+
+
 @google_auth.route("/google_login")
 def login():
     client_id = os.environ.get("GOOGLE_OAUTH_CLIENT_ID")
@@ -30,12 +36,12 @@ def login():
         return "Google OAuth not configured", 400
     
     client = WebApplicationClient(client_id)
-    google_provider_cfg = requests.get(GOOGLE_DISCOVERY_URL).json()
+    google_provider_cfg = requests.get(GOOGLE_DISCOVERY_URL, timeout=10).json()
     authorization_endpoint = google_provider_cfg["authorization_endpoint"]
 
     request_uri = client.prepare_request_uri(
         authorization_endpoint,
-        redirect_uri=request.base_url.replace("http://", "https://") + "/callback",
+        redirect_uri=_external_url(request.base_url) + "/callback",
         scope=["openid", "email", "profile"],
     )
     return redirect(request_uri)
@@ -53,13 +59,16 @@ def callback():
     
     client = WebApplicationClient(client_id)
     code = request.args.get("code")
-    google_provider_cfg = requests.get(GOOGLE_DISCOVERY_URL).json()
+    if not code:
+        return "Authorization code missing", 400
+
+    google_provider_cfg = requests.get(GOOGLE_DISCOVERY_URL, timeout=10).json()
     token_endpoint = google_provider_cfg["token_endpoint"]
 
     token_url, headers, body = client.prepare_token_request(
         token_endpoint,
-        authorization_response=request.url.replace("http://", "https://"),
-        redirect_url=request.base_url.replace("http://", "https://"),
+        authorization_response=_external_url(request.url),
+        redirect_url=_external_url(request.base_url),
         code=code,
     )
     token_response = requests.post(
@@ -67,13 +76,14 @@ def callback():
         headers=headers,
         data=body,
         auth=(client_id, client_secret),
+        timeout=10,
     )
 
     client.parse_request_body_response(json.dumps(token_response.json()))
 
     userinfo_endpoint = google_provider_cfg["userinfo_endpoint"]
     uri, headers, body = client.add_token(userinfo_endpoint)
-    userinfo_response = requests.get(uri, headers=headers, data=body)
+    userinfo_response = requests.get(uri, headers=headers, data=body, timeout=10)
 
     userinfo = userinfo_response.json()
     if userinfo.get("email_verified"):
@@ -89,11 +99,15 @@ def callback():
             full_name=users_name,
             phone="",
             user_type="resident",
-            role="resident"
+            role="resident",
+            is_approved=False
         )
         user.set_password(secrets.token_hex(16))
         db.session.add(user)
         db.session.commit()
+
+    if not user.is_approved:
+        return redirect('/?pending_approval=1')
 
     login_user(user, remember=True)
 

@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS "user" (
     business_category VARCHAR(100),
     business_description TEXT,
     business_address VARCHAR(500),
-    profile_photo TEXT
+    profile_photo TEXT,
+    in_out_status VARCHAR(10) DEFAULT 'out'
 );
 
 -- =============================================
@@ -197,6 +198,8 @@ CREATE TABLE IF NOT EXISTS visitor_log (
     guard_check_out_time TIMESTAMP,
     is_pre_approved_service BOOLEAN DEFAULT FALSE,
     service_provider_name VARCHAR(200),
+    expected_date VARCHAR(50),
+    expected_time VARCHAR(50),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -338,6 +341,19 @@ CREATE TABLE IF NOT EXISTS earnings (
     status VARCHAR(20) DEFAULT 'Pending Confirmation',
     transaction_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- =============================================
+-- GATE TABLE
+-- =============================================
+CREATE TABLE IF NOT EXISTS gate (
+    id SERIAL PRIMARY KEY,
+    society_name VARCHAR(200) NOT NULL,
+    gate_name VARCHAR(100) NOT NULL,
+    status VARCHAR(20) DEFAULT 'closed',
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by_id INTEGER REFERENCES "user"(id),
+    updated_by_name VARCHAR(100)
 );
 
 -- =============================================
