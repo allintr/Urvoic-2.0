@@ -17,10 +17,10 @@ const pageData = {
     title: "Contact Us",
     subtitle: "We'd love to hear from you",
     content: `<p>Have questions or need support? Reach out to us!</p>
-                  <form onsubmit="handleContactFormSubmit(event, 'Message Sent!')" style="display:flex; flex-direction:column; gap:15px; max-width:400px;">
-                    <input type="text" class="form-input" placeholder="Your Name" required>
-                    <input type="email" class="form-input" placeholder="Your Email" required>
-                    <textarea class="form-input" rows="4" placeholder="How can we help?" required></textarea>
+                  <form onsubmit="handleContactFormSubmit(event)" style="display:flex; flex-direction:column; gap:15px; max-width:400px;">
+                    <input type="text" class="form-input" name="name" placeholder="Your Name" required>
+                    <input type="email" class="form-input" name="email" placeholder="Your Email" required>
+                    <textarea class="form-input" rows="4" name="message" placeholder="How can we help?" required></textarea>
                     <button type="submit" class="form-submit-btn">Send Message</button>
                   </form>
                   <p style="margin-top:15px;"><a onclick="navigateToInfo('contact')" style="color:var(--brand);cursor:pointer;font-weight:600;">Or email us directly at urvoiccontact@gmail.com or call +91 8750416383</a></p>
@@ -84,15 +84,8 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-function showToast(msg, type) {
-  const container = document.getElementById('toastContainer');
-  if (!container) return;
-  const toast = document.createElement('div');
-  toast.className = `toast ${type}`;
-  toast.innerHTML = `<div class="toast-content"><div class="toast-title">${type === 'success' ? 'Success' : 'Error'}</div><div class="toast-msg">${escapeHtml(msg)}</div></div>`;
-  container.appendChild(toast);
-  setTimeout(() => toast.classList.add('show'), 10);
-  setTimeout(() => { toast.classList.remove('show'); setTimeout(() => toast.remove(), 300); }, 3000);
+function showToast(message, type) {
+    window.urvoicToast(message, type);
 }
 
 function closeAllPanels() {
@@ -217,8 +210,7 @@ async function handleLogin(event) {
   btn.disabled = true;
   
   const passwordInput = form.querySelector('input[type="password"]');
-  // Handle both text and email inputs for the identifier field
-  const emailInput = form.querySelector('input[placeholder*="email"], input[placeholder*="phone"]'); 
+  const emailInput = form.elements.namedItem('email');
   const email = emailInput ? emailInput.value : '';
   const password = passwordInput ? passwordInput.value : '';
   
@@ -232,10 +224,11 @@ async function handleLogin(event) {
     const data = await response.json();
     
     if (data.success) {
-      showToast('Login successful! Redirecting...', 'success');
-      setTimeout(() => {
+      if (data.redirect_url) {
+        window.location.assign(data.redirect_url);
+      } else {
         redirectToDashboard(data.user);
-      }, 1000);
+      }
     } else {
       showToast(data.message || 'Login failed', 'error');
     }
@@ -416,7 +409,6 @@ async function handleBusinessSignup(event) {
   const password = inputs[4].value;
   const businessCategory = inputs[5].value;
   
-  const societyNames = selectedBusinessSocieties.map(s => s.name);
   
   try {
     const response = await fetch('/api/signup', {
@@ -424,18 +416,15 @@ async function handleBusinessSignup(event) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         full_name: fullName, email, phone, password,
-        user_type: 'business', role: 'business', society_name: societyNames.join(', '), flat_number: '',
-        business_name: businessName, business_category: businessCategory, business_description: '',
-        societies: societyNames
+        user_type: 'business', role: 'business',
+        business_name: businessName, business_category: businessCategory, business_description: ''
       })
     });
     
     const data = await response.json();
     
     if (data.success) {
-      showToast('Business registered successfully! Redirecting...', 'success');
-      selectedBusinessSocieties = [];
-      renderSelectedSocietiesTags();
+      showToast(data.message, 'success');
       setTimeout(() => { redirectToDashboard(data.user); }, 1000);
     } else {
       showToast(data.message || 'Registration failed', 'error');
@@ -497,22 +486,25 @@ async function handleSocietyRegister(event) {
   }
 }
 
-function handleContactFormSubmit(event, successMsg) {
-    event.preventDefault(); 
+async function handleContactFormSubmit(event) {
+    event.preventDefault();
     const form = event.target;
-    const btn = form.querySelector('.form-submit-btn');
-    const originalText = btn.innerText;
-    
-    btn.classList.add('loading');
-    btn.innerText = 'Sending...';
-    
-    // Simulate API call for the contact form
-    setTimeout(() => {
-        btn.classList.remove('loading');
-        btn.innerText = originalText;
-        showToast(successMsg, 'success');
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+        const response = await fetch('/api/contact', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(Object.fromEntries(new FormData(form)))
+        });
+        const outcome = await response.json();
+        if (!response.ok) throw new Error(outcome.message);
+        showToast(outcome.message, 'success');
         form.reset();
-    }, 1500);
+    } catch (error) {
+        showToast(error.message || 'Could not send the message.', 'error');
+    } finally {
+        button.disabled = false;
+    }
 }
 
 
@@ -617,25 +609,6 @@ function setRole(btn, role) {
 }
 
 // --- Demo Popup Logic ---
-function showDemoPopup() {
-  const modal = document.createElement('div');
-  modal.className = 'demo-modal';
-  modal.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;z-index:9999;';
-  modal.innerHTML = `
-    <div style="background:white;border-radius:12px;padding:30px;max-width:400px;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,0.2);">
-      <h2 style="margin:0 0 20px 0;color:var(--dark);">Choose a Demo</h2>
-      <div style="display:flex;flex-direction:column;gap:10px;">
-        <button onclick="visitDemo('resident')" style="padding:12px;background:var(--brand);color:white;border:none;border-radius:8px;cursor:pointer;font-weight:600;">Resident Demo</button>
-        <button onclick="visitDemo('admin')" style="padding:12px;background:var(--brand);color:white;border:none;border-radius:8px;cursor:pointer;font-weight:600;">Admin Demo</button>
-        <button onclick="visitDemo('guard')" style="padding:12px;background:var(--brand);color:white;border:none;border-radius:8px;cursor:pointer;font-weight:600;">Guard Demo</button>
-        <button onclick="visitDemo('business')" style="padding:12px;background:var(--brand);color:white;border:none;border-radius:8px;cursor:pointer;font-weight:600;">Business Demo</button>
-        <button onclick="document.querySelector('.demo-modal').remove()" style="padding:12px;background:#ccc;color:#000;border:none;border-radius:8px;cursor:pointer;font-weight:600;">Back</button>
-      </div>
-    </div>
-  `;
-  modal.classList.add('demo-modal');
-  document.body.appendChild(modal);
-}
 
 function visitDemo(type) {
   const allowed = ['resident', 'admin', 'guard', 'business'];

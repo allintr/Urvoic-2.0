@@ -64,7 +64,7 @@ function navigateToViewBusiness(viewId, addToHistory = true) {
         }
         
         window.scrollTo(0, 0);
-        lucide.createIcons();
+        window.lucide?.createIcons();
     }
 }
 
@@ -78,7 +78,7 @@ function getTimeAgo(date) {
 
 // --- Master "On Load" ---
 document.addEventListener('DOMContentLoaded', () => {
-    lucide.createIcons();
+    window.lucide?.createIcons();
     initViewSwitcher();
     initSidebar();
     
@@ -89,12 +89,11 @@ document.addEventListener('DOMContentLoaded', () => {
     initBookingModal();
     initScheduleModal();
     initRatingFilters();
-    initReviewActions();
     initCalendarToggles();
-    initEventClick();
-    initEarningsPage();
+    initBusinessReviewReplies();
+
     initLogout();
-    initProfilePhotoUpload();
+
     initBusinessNotifications();
     initBusinessRating();
     initBackButtonHandling();
@@ -140,7 +139,7 @@ function loadBusinessDashboard() {
                     list.innerHTML = data.activities.slice(0, 5).map(act => {
                         return `<li><i data-lucide="activity" class="activity-icon-sm" style="color: var(--brand);"></i><span class="activity-text">${escapeHtml(act.description)}</span></li>`;
                     }).join('');
-                    lucide.createIcons();
+                    window.lucide?.createIcons();
                 } else if (list) {
                     list.innerHTML = '<li style="text-align:center;color:#999;">No recent activity</li>';
                 }
@@ -173,19 +172,8 @@ function initLogout() {
 }
 
 // --- Toast Notification (Global) ---
-function showToast(msg, type) {
-    let container = document.getElementById('toastContainer');
-    if (!container) {
-        container = document.createElement('div');
-        container.id = 'toastContainer';
-        document.body.appendChild(container);
-    }
-    const toast = document.createElement('div');
-    toast.className = `toast ${type}`;
-    toast.innerHTML = `<div class="toast-content"><div class="toast-title">${type === 'success' ? 'Success' : (type === 'error' ? 'Error' : 'Info')}</div><div class="toast-msg">${escapeHtml(msg)}</div></div>`;
-    container.appendChild(toast);
-    setTimeout(() => toast.classList.add('show'), 10);
-    setTimeout(() => { toast.classList.remove('show'); setTimeout(() => toast.remove(), 300); }, 3000);
+function showToast(message, type) {
+    window.urvoicToast(message, type);
 }
 
 
@@ -249,11 +237,11 @@ function loadPageData(pageId) {
         case 'bookings':
             loadBusinessBookings();
             break;
+        case 'schedule':
+            loadBusinessSchedule();
+            break;
         case 'reviews':
             loadBusinessReviews();
-            break;
-        case 'earnings':
-            loadBusinessEarnings();
             break;
         case 'profile':
             loadMyProfileData();
@@ -307,7 +295,8 @@ function loadBusinessBookings() {
         .then(res => res.json())
         .then(data => {
             if (data.success) {
-                displayBusinessBookings(data.bookings || []);
+                renderScheduleBookings = data.bookings || [];
+                displayBusinessBookings(renderScheduleBookings);
             }
         })
         .catch(err => console.log('Error loading bookings'));
@@ -336,7 +325,7 @@ function displayBusinessBookings(bookings) {
     if (historyTabBtn) {
         historyTabBtn.innerHTML = `<i data-lucide="history" style="width: 16px;"></i> History (${history.length})`;
     }
-    lucide.createIcons();
+    window.lucide?.createIcons();
     
     if (newRequestsContainer) {
         if (pending.length === 0) {
@@ -358,7 +347,7 @@ function displayBusinessBookings(bookings) {
                     </div>
                 </div>
             `}).join('');
-            lucide.createIcons();
+            window.lucide?.createIcons();
         }
     }
     
@@ -381,7 +370,7 @@ function displayBusinessBookings(bookings) {
                     </div>
                 </div>
             `}).join('');
-            lucide.createIcons();
+            window.lucide?.createIcons();
         }
     }
     
@@ -392,8 +381,7 @@ function displayBusinessBookings(bookings) {
             historyContainer.innerHTML = history.map(b => {
                 const statusClass = b.status === 'completed' ? 'status-completed' : 'status-denied';
                 const statusText = b.status === 'completed' ? 'Completed' : 'Declined';
-                const billBtn = b.status === 'completed' && b.created_by_id ? 
-                    `<button class="btn-sm btn-bill" data-res="${escapeHtml(b.resident_name || 'Resident')}" data-title="${escapeHtml(b.title || '')}" data-soc="${escapeHtml(b.society_name || '')}" onclick="openBillModal(${Number(b.created_by_id)}, this.dataset.res, this.dataset.title, this.dataset.soc)"><i data-lucide="receipt"></i> Bill</button>` : '';
+                const billBtn = '';
                 return `
                 <div class="member-list-item booking-item" data-id="${Number(b.id)}">
                     <div class="profile-pic-placeholder-sm" style="background-color: ${b.status === 'completed' ? 'var(--green-bg)' : 'var(--red-bg)'};"><i data-lucide="${b.status === 'completed' ? 'check-circle' : 'x-circle'}"></i></div>
@@ -407,7 +395,7 @@ function displayBusinessBookings(bookings) {
                     </div>
                 </div>
             `}).join('');
-            lucide.createIcons();
+            window.lucide?.createIcons();
         }
     }
     
@@ -553,71 +541,6 @@ function completeBooking(bookingId) {
         .catch(err => showToast('Error completing booking', 'error'));
 }
 
-let currentBillResidentId = null;
-let currentBillSociety = '';
-
-function openBillModal(residentId, residentName, serviceName, societyName) {
-    currentBillResidentId = residentId;
-    currentBillSociety = societyName;
-    
-    const modal = document.getElementById('bill-modal');
-    const residentLabel = document.getElementById('bill-resident-name');
-    const serviceLabel = document.getElementById('bill-service-name');
-    const descInput = document.getElementById('bill-description');
-    const amountInput = document.getElementById('bill-amount');
-    
-    if (residentLabel) residentLabel.textContent = residentName;
-    if (serviceLabel) serviceLabel.textContent = serviceName;
-    if (descInput) descInput.value = serviceName;
-    if (amountInput) amountInput.value = '';
-    
-    if (modal) modal.classList.add('active');
-}
-
-function closeBillModal() {
-    const modal = document.getElementById('bill-modal');
-    if (modal) modal.classList.remove('active');
-    currentBillResidentId = null;
-}
-
-function sendBill() {
-    const amountInput = document.getElementById('bill-amount');
-    const descInput = document.getElementById('bill-description');
-    
-    const amount = parseFloat(amountInput?.value || 0);
-    const description = descInput?.value || 'Service charge';
-    
-    if (!amount || amount <= 0) {
-        showToast('Please enter a valid amount', 'error');
-        return;
-    }
-    
-    if (!currentBillResidentId) {
-        showToast('No resident selected', 'error');
-        return;
-    }
-    
-    fetch('/api/business/send-bill', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            resident_id: currentBillResidentId,
-            society_name: currentBillSociety,
-            description: description,
-            amount: amount
-        })
-    })
-    .then(res => res.json())
-    .then(data => {
-        if (data.success) {
-            closeBillModal();
-            showToast('Bill sent to resident!', 'success');
-        } else {
-            showToast(data.message || 'Failed to send bill', 'error');
-        }
-    })
-    .catch(err => showToast('Error sending bill', 'error'));
-}
 
 function loadBusinessReviews() {
     fetch('/api/reviews')
@@ -648,16 +571,22 @@ function displayBusinessReviews(reviews) {
         const replyText = r.business_comment || r.reply;
         
         return `
-            <div class="review-card">
+            <div class="review-card" data-review-id="${Number(r.id)}">
                 <div class="review-header">
                     <span class="reviewer-name">${escapeHtml(r.reviewer_name || 'Resident')}</span>
                     <span class="review-rating">${stars}</span>
                 </div>
                 <p class="review-text">${escapeHtml(reviewText)}</p>
+                ${r.photo_url ? `<img src="${escapeHtml(r.photo_url)}" alt="Review photo" class="content-photo" loading="lazy">` : ''}
                 <span class="review-date">${escapeHtml(dateStr)}</span>
                 ${!replyText ? `
                     <div class="review-actions">
-                        <button class="btn-reply" onclick="showReplyForm(${Number(r.id)})">Reply</button>
+                        <button type="button" class="btn-reply">Reply</button>
+                        <form class="review-reply-form" hidden>
+                            <textarea name="reply" aria-label="Reply to review" maxlength="2000" required></textarea>
+                            <button type="submit" class="btn-primary">Post reply</button>
+                            <button type="button" class="btn-comment-cancel">Cancel</button>
+                        </form>
                     </div>
                 ` : `
                     <div class="review-reply">
@@ -670,117 +599,42 @@ function displayBusinessReviews(reviews) {
     }).join('');
 }
 
-function showReplyForm(reviewId) {
-    const reply = prompt('Enter your reply:');
-    if (reply && reply.trim()) {
-        fetch(`/api/reviews/${reviewId}/comment`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ comment: reply.trim() })
-        })
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                showToast('Reply posted!', 'success');
-                loadBusinessReviews();
-            } else {
-                showToast(data.message || 'Failed to post reply', 'error');
-            }
-        })
-        .catch(err => showToast('Error posting reply', 'error'));
-    }
-}
 
-function loadBusinessEarnings() {
-    fetch('/api/business/earnings')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                displayBusinessEarnings(data);
-            }
-        })
-        .catch(err => console.log('Error loading earnings'));
-}
 
-function displayBusinessEarnings(data) {
-    const totalEarningsEl = document.getElementById('total-earnings-value');
-    const totalJobsEl = document.getElementById('total-jobs-value');
-    const pendingListEl = document.getElementById('pending-earnings-list');
-    const transactionListEl = document.getElementById('transaction-list');
-    const goalProgressBar = document.getElementById('goal-progress-bar');
-    const goalProgressText = document.getElementById('goal-progress-text');
-    
-    const totalEarnings = data.total_earnings || 0;
-    const pendingEarnings = data.pending_earnings || 0;
-    const earnings = data.earnings || [];
-    
-    if (totalEarningsEl) totalEarningsEl.textContent = `₹${totalEarnings.toLocaleString('en-IN')}`;
-    
-    const confirmedJobs = earnings.filter(e => e.status === 'Confirmed').length;
-    if (totalJobsEl) totalJobsEl.textContent = confirmedJobs;
-    
-    if (goalProgressBar) {
-        goalProgressBar.value = totalEarnings;
-        goalProgressBar.max = currentGoalMax;
-    }
-    if (goalProgressText) {
-        goalProgressText.innerHTML = `<strong>₹${totalEarnings.toLocaleString('en-IN')}</strong> of ₹${currentGoalMax.toLocaleString('en-IN')} target`;
-    }
-    
-    currentTotalEarnings = totalEarnings;
-    currentTotalJobs = confirmedJobs;
-    
-    const pendingItems = earnings.filter(e => e.status === 'Pending Confirmation');
-    const confirmedItems = earnings.filter(e => e.status === 'Confirmed');
-    
-    if (pendingListEl) {
-        if (pendingItems.length === 0) {
-            pendingListEl.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No pending earnings to confirm</p>';
-        } else {
-            pendingListEl.innerHTML = pendingItems.map(e => {
-                const date = e.transaction_date ? new Date(e.transaction_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : 'N/A';
-                const searchTerm = escapeHtml(`${e.request_title || ''} ${e.society_name || ''}`.toLowerCase());
-                return `
-                    <div class="member-list-item pending-earning" data-earning-id="${Number(e.id)}" data-search-term="${searchTerm}">
-                        <div class="profile-pic-placeholder-sm" style="background-color: var(--yellow-bg-light);"><i data-lucide="clock"></i></div>
-                        <div class="member-info">
-                            <div class="member-name">${escapeHtml(e.request_title || 'Service Request')}</div>
-                            <div class="member-detail">${escapeHtml(e.society_name || '')} • ${escapeHtml(date)}</div>
-                        </div>
-                        <div class="earning-amount-inline">
-                            <span class="amount-value">₹${(e.amount || 0).toLocaleString('en-IN')}</span>
-                            <span class="status-badge status-pending">Pending</span>
-                        </div>
-                    </div>
-                `;
-            }).join('');
-            lucide.createIcons();
+
+function initBusinessReviewReplies() {
+    const region = document.getElementById('business-reviews-list') || document.getElementById('review-list-container');
+    if (!region) return;
+    region.addEventListener('click', event => {
+        const button = event.target.closest('.btn-reply, .btn-comment-cancel');
+        if (!button) return;
+        const form = button.closest('.review-card').querySelector('.review-reply-form');
+        form.hidden = !button.classList.contains('btn-reply');
+        if (!form.hidden) form.querySelector('textarea').focus();
+    });
+    region.addEventListener('submit', async event => {
+        const form = event.target.closest('.review-reply-form');
+        if (!form) return;
+        event.preventDefault();
+        const button = form.querySelector('[type=submit]');
+        button.disabled = true;
+        try {
+            const review = form.closest('[data-review-id]').dataset.reviewId;
+            const comment = new FormData(form).get('reply').trim();
+            if (!comment) throw new Error('Enter a reply.');
+            const response = await fetch('/api/reviews/' + review + '/comment', {
+                method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({comment})
+            });
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.message);
+            showToast('Reply posted.', 'success');
+            loadBusinessReviews();
+        } catch (error) {
+            showToast(error.message || 'Could not post your reply.', 'error');
+        } finally {
+            button.disabled = false;
         }
-    }
-    
-    if (transactionListEl) {
-        if (confirmedItems.length === 0) {
-            transactionListEl.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No confirmed transactions yet</p>';
-        } else {
-            transactionListEl.innerHTML = confirmedItems.map(e => {
-                const date = e.transaction_date ? new Date(e.transaction_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'N/A';
-                const searchTerm = escapeHtml(`${e.request_title || ''} ${e.society_name || ''}`.toLowerCase());
-                return `
-                    <div class="member-list-item" data-search-term="${searchTerm}">
-                        <div class="profile-pic-placeholder-sm" style="background-color: var(--green-bg);"><i data-lucide="check-circle"></i></div>
-                        <div class="member-info">
-                            <div class="member-name">${escapeHtml(e.request_title || 'Service Request')}</div>
-                            <div class="member-detail">${escapeHtml(e.society_name || '')} • ${escapeHtml(date)}</div>
-                        </div>
-                        <div class="earning-amount-inline">
-                            <span class="amount-value" style="color: var(--brand);">+₹${(e.amount || 0).toLocaleString('en-IN')}</span>
-                        </div>
-                    </div>
-                `;
-            }).join('');
-            lucide.createIcons();
-        }
-    }
+    });
 }
 
 // UPDATED: initViewSwitcher now checks for data-tab
@@ -1004,74 +858,9 @@ function loadMyProfileData() {
 let businessActivityLog = [];
 let businessNotifications = [];
 
-function initProfilePhotoUpload() {
-    const photoInput = document.getElementById('business-photo-input');
-    if (!photoInput) return;
-    photoInput.addEventListener('change', (e) => {
-        const file = e.target.files[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (event) => {
-            const photoData = event.target.result;
-            fetch('/api/profile/photo', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ photo: photoData })
-            })
-            .then(res => res.json())
-            .then(data => {
-                if (data.success) {
-                    document.getElementById('business-pic-placeholder').style.display = 'none';
-                    const img = document.getElementById('business-profile-pic');
-                    img.src = photoData;
-                    img.style.display = 'block';
-                    showToast('Photo uploaded successfully!', 'success');
-                    addBusinessActivity('Profile photo updated');
-                } else {
-                    showToast('Failed to update photo', 'error');
-                }
-            })
-            .catch(err => showToast('Failed to upload photo', 'error'));
-        };
-        reader.readAsDataURL(file);
-    });
-}
 
 function initProfileEdit() {
-    const profileView = document.getElementById('profile-view');
-    if (!profileView) return;
-    profileView.addEventListener('click', (e) => {
-        const item = e.target.closest('.profile-detail-item');
-        if (e.target.closest('.btn-edit-toggle')) {
-            if(item) {
-                profileView.querySelectorAll('.profile-detail-item.is-editing').forEach(i => i.classList.remove('is-editing'));
-                item.classList.add('is-editing');
-                const valueSpan = item.querySelector('.profile-detail-value');
-                const editInput = item.querySelector('.profile-edit-input');
-                editInput.value = valueSpan.dataset.originalValue;
-            }
-        }
-        if (e.target.closest('.btn-cancel')) {
-            if(item) item.classList.remove('is-editing');
-        }
-        if (e.target.closest('.btn-save')) {
-            if(item) {
-                const valueSpan = item.querySelector('.profile-detail-value');
-                const editInput = item.querySelector('.profile-edit-input');
-                const fieldName = item.dataset.fieldName;
-                const newValue = editInput.value;
-                
-                if (editInput.tagName === 'SELECT') {
-                     valueSpan.textContent = editInput.options[editInput.selectedIndex].text;
-                } else {
-                    valueSpan.textContent = newValue;
-                }
-                valueSpan.dataset.originalValue = newValue;
-                item.classList.remove('is-editing');
-                showToast(`${fieldName} updated!`, 'success');
-            }
-        }
-    });
+    window.installUrvoicProfileEdit();
 }
 
 // --- Bookings Page Logic ---
@@ -1204,212 +993,101 @@ function initRatingFilters() {
         showAllReviews();
     });
 }
-function initReviewActions() {
-    const reviewList = document.getElementById('review-list-container');
-    if (!reviewList) return;
-    reviewList.addEventListener('click', (e) => {
-        const replyButton = e.target.closest('.btn-reply');
-        const cancelButton = e.target.closest('.btn-comment-cancel');
-        const postButton = e.target.closest('.btn-comment-post');
+const scheduleDate = new Intl.DateTimeFormat('en-IN', {
+    day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'
+});
+let scheduleMode = 'week';
+let scheduleAnchor;
+let renderScheduleBookings = [];
 
-        if (replyButton) {
-            const reviewCard = replyButton.closest('.review-card');
-            const commentBox = reviewCard.querySelector('.review-comment-box');
-            if (commentBox) {
-                commentBox.style.display = 'block';
-                replyButton.style.display = 'none';
-            }
-        }
-        if (cancelButton) {
-            const reviewCard = cancelButton.closest('.review-card');
-            const commentBox = reviewCard.querySelector('.review-comment-box');
-            const originalReplyButton = reviewCard.querySelector('.btn-reply');
-            if (commentBox) {
-                commentBox.style.display = 'none';
-                commentBox.querySelector('textarea').value = ''; 
-            }
-            if (originalReplyButton) originalReplyButton.style.display = 'inline-flex';
-        }
-        if (postButton) {
-            const reviewCard = postButton.closest('.review-card');
-            const commentBox = reviewCard.querySelector('.review-comment-box');
-            const textarea = commentBox.querySelector('textarea');
-            if (textarea.value.trim() === '') {
-                showToast('Reply cannot be empty.', 'error'); return;
-            }
-            const replyBox = document.createElement('div');
-            replyBox.className = 'review-reply-box';
-            replyBox.innerHTML = `<span class="review-reply-header">Your Reply:</span><p class="review-reply-body">${escapeHtml(textarea.value)}</p>`;
-            reviewCard.appendChild(replyBox);
-            commentBox.style.display = 'none';
-            textarea.value = '';
-            showToast('Reply posted successfully!', 'success');
-        }
-    });
+function todayInIndia() {
+    const pieces = new Intl.DateTimeFormat('en-CA', {
+        year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'Asia/Kolkata'
+    }).formatToParts(new Date());
+    const value = type => Number(pieces.find(part => part.type === type).value);
+    return new Date(Date.UTC(value('year'), value('month') - 1, value('day')));
 }
 
-// --- Schedule Page Logic ---
+function scheduleRange() {
+    const start = new Date(scheduleAnchor);
+    const end = new Date(scheduleAnchor);
+    if (scheduleMode === 'month') {
+        start.setUTCDate(1);
+        end.setUTCDate(1);
+        end.setUTCMonth(end.getUTCMonth() + 1);
+    } else {
+        start.setUTCDate(start.getUTCDate() - (start.getUTCDay() + 6) % 7);
+        end.setTime(start.getTime());
+        end.setUTCDate(end.getUTCDate() + 7);
+    }
+    return {start, end};
+}
+
+function renderBusinessSchedule() {
+    const list = document.getElementById('calendar-bookings');
+    const label = document.getElementById('calendar-period');
+    if (!list || !label) return;
+    const {start, end} = scheduleRange();
+    const last = new Date(end);
+    last.setUTCDate(last.getUTCDate() - 1);
+    label.textContent = scheduleMode === 'month'
+        ? new Intl.DateTimeFormat('en-IN', {month: 'long', year: 'numeric', timeZone: 'UTC'}).format(start)
+        : scheduleDate.format(start) + ' – ' + scheduleDate.format(last);
+    const firstKey = start.toISOString().slice(0, 10);
+    const endKey = end.toISOString().slice(0, 10);
+    const bookings = renderScheduleBookings.filter(item => item.scheduled_date &&
+        item.scheduled_date >= firstKey && item.scheduled_date < endKey && item.status !== 'denied'
+    ).sort((a, b) => (a.scheduled_date + (a.scheduled_time || '')).localeCompare(b.scheduled_date + (b.scheduled_time || '')));
+    const items = bookings.map(item => {
+        const entry = document.createElement('li');
+        const heading = document.createElement('strong');
+        const detail = document.createElement('p');
+        heading.textContent = item.title;
+        detail.textContent = [scheduleDate.format(new Date(item.scheduled_date + 'T00:00:00Z')),
+            item.scheduled_time ? item.scheduled_time + ' IST' : '', item.society_name, item.flat_number].filter(Boolean).join(' · ');
+        entry.append(heading, detail);
+        return entry;
+    });
+    list.replaceChildren(...items);
+    if (!items.length) list.textContent = 'No bookings scheduled for this period.';
+}
+
+async function loadBusinessSchedule() {
+    const list = document.getElementById('calendar-bookings');
+    try {
+        const response = await fetch('/api/business/bookings');
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message);
+        renderScheduleBookings = result.bookings || [];
+        renderBusinessSchedule();
+    } catch {
+        list.textContent = 'Could not load bookings. Reopen your schedule to try again.';
+    }
+}
+
 function initCalendarToggles() {
-    const toggleContainer = document.querySelector('#schedule-view .view-toggle');
-    if (!toggleContainer) return;
-    const toggleButtons = toggleContainer.querySelectorAll('.toggle-btn');
-    const weekView = document.getElementById('calendar-week-view');
-    const monthView = document.getElementById('calendar-month-view');
-
-    toggleButtons.forEach(button => {
-        button.addEventListener('click', () => {
-            const view = button.dataset.view;
-            toggleButtons.forEach(btn => btn.classList.remove('active'));
-            button.classList.add('active');
-            if (view === 'month') {
-                weekView.style.display = 'none';
-                monthView.style.display = 'block';
-            } else {
-                weekView.style.display = 'flex';
-                monthView.style.display = 'none';
-            }
+    const toolbar = document.querySelector('#schedule-view .calendar-toolbar');
+    if (!toolbar) return;
+    scheduleAnchor = todayInIndia();
+    const modes = toolbar.querySelectorAll('[data-view]');
+    modes.forEach(button => button.addEventListener('click', () => {
+        scheduleMode = button.dataset.view;
+        modes.forEach(mode => {
+            const active = mode === button;
+            mode.classList.toggle('active', active);
+            mode.setAttribute('aria-pressed', String(active));
         });
-    });
-}
-function initEventClick() {
-    const eventList = document.querySelector('#schedule-view .calendar-week-view');
-    if (!eventList) return;
-    eventList.addEventListener('click', (e) => {
-        const eventItem = e.target.closest('.calendar-event-item');
-        if (!eventItem) return;
-        const bookingId = eventItem.dataset.bookingId;
-        const eventTime = eventItem.querySelector('.event-time').innerText;
-        showToast(`Clicked event ${bookingId} at ${eventTime}.`, 'success');
-    });
-}
-
-// --- UPDATED: Earnings Page Logic ---
-let currentTotalEarnings = 10000;
-let currentTotalJobs = 15;
-let currentGoalMax = 25000;
-
-function initEarningsPage() {
-    const earningsView = document.getElementById('earnings-view');
-    if (!earningsView) return;
-
-    // 1. "Edit Goal" button
-    const editGoalBtn = earningsView.querySelector('.btn-edit-goal');
-    if (editGoalBtn) {
-        editGoalBtn.addEventListener('click', () => {
-            const newGoal = prompt("Enter your new monthly goal:", currentGoalMax);
-            if (newGoal && !isNaN(newGoal)) {
-                currentGoalMax = parseInt(newGoal);
-                updateGoalUI();
-                showToast('Goal updated successfully!', 'success');
-            } else if (newGoal) {
-                showToast('Please enter a valid number.', 'error');
-            }
-        });
-    }
-    
-    // 2. Search Logic
-    const searchInput = earningsView.querySelector('#transaction-search');
-    if (searchInput) {
-        const noResultsMsg = earningsView.querySelector('#no-transactions-found');
-        searchInput.addEventListener('input', (e) => {
-            const query = e.target.value.toLowerCase().trim();
-            let found = false;
-            const transactionItems = earningsView.querySelectorAll('#transaction-list .member-list-item');
-            
-            transactionItems.forEach(item => {
-                const searchTerm = item.dataset.searchTerm.toLowerCase();
-                if (searchTerm.includes(query)) {
-                    item.style.display = 'flex';
-                    found = true;
-                } else {
-                    item.style.display = 'none';
-                }
-            });
-            noResultsMsg.style.display = found ? 'none' : 'block';
-        });
-    }
-    
-    // 3. NEW: Pending Earnings Logic
-    const pendingList = document.getElementById('pending-earnings-list');
-    if (pendingList) {
-        pendingList.addEventListener('click', (e) => {
-            const confirmButton = e.target.closest('.btn-confirm-payment');
-            if (!confirmButton) return;
-            
-            const item = confirmButton.closest('.pending-earning');
-            const amountInput = item.querySelector('.pending-earning-input');
-            const amount = parseFloat(amountInput.value);
-            const method = confirmButton.dataset.method;
-            
-            if (!amount || amount <= 0) {
-                showToast('Please enter a valid amount.', 'error');
-                return;
-            }
-            
-            const residentName = item.querySelector('.member-name').innerText;
-            const residentDetail = item.querySelector('.member-detail').innerText.replace('Completed: ', '');
-            const searchTerm = item.dataset.searchTerm;
-            
-            logTransaction(residentName, residentDetail, amount, method, searchTerm);
-            
-            currentTotalEarnings += amount;
-            currentTotalJobs += 1;
-            updateEarningsUI();
-            
-            item.remove();
-            showToast(`+ ₹${amount.toLocaleString('en-IN')} logged from ${residentName}!`, 'success');
-        });
-    }
-}
-
-function updateEarningsUI() {
-    const totalEarningsEl = document.getElementById('total-earnings-value');
-    const totalJobsEl = document.getElementById('total-jobs-value');
-    const dashboardEarningsEl = document.getElementById('dashboard-earnings-value');
-    
-    if(totalEarningsEl) totalEarningsEl.innerText = `₹${currentTotalEarnings.toLocaleString('en-IN')}`;
-    if(totalJobsEl) totalJobsEl.innerText = currentTotalJobs;
-    if(dashboardEarningsEl) dashboardEarningsEl.innerText = `₹${(currentTotalEarnings/1000).toFixed(0)}k`;
-    
-    updateGoalUI();
-}
-
-function updateGoalUI() {
-    const goalBar = document.getElementById('goal-progress-bar');
-    const goalText = document.getElementById('goal-progress-text');
-    
-    if(goalBar) goalBar.value = currentTotalEarnings;
-    if(goalBar) goalBar.max = currentGoalMax;
-    if(goalText) goalText.innerHTML = `<strong>₹${currentTotalEarnings.toLocaleString('en-IN')}</strong> of ₹${currentGoalMax.toLocaleString('en-IN')} target`;
-}
-
-function logTransaction(name, detail, amount, method, searchTerm) {
-    const transactionList = document.getElementById('transaction-list');
-    if (!transactionList) return;
-    
-    const newItem = document.createElement('div');
-    newItem.className = 'member-list-item';
-    newItem.dataset.searchTerm = searchTerm;
-    
-    const today = new Date();
-    const dateString = `${today.getDate()} ${today.toLocaleString('default', { month: 'short' })} ${today.getFullYear()}`;
-    
-    newItem.innerHTML = `
-        <div class="profile-pic-placeholder-sm" style="background-color: var(--green-bg);"><i data-lucide="check-check"></i></div>
-        <div class="member-info">
-            <div class="member-name">${escapeHtml(name)}</div>
-            <div class="member-detail">${escapeHtml(detail)} • ${escapeHtml(dateString)}</div>
-        </div>
-        <div class="transaction-amount">
-            <p class="amount-value">+ ₹${amount.toLocaleString('en-IN')}</p>
-            <p class="amount-method">(Collected ${escapeHtml(method)})</p>
-        </div>
-    `;
-    
-    transactionList.prepend(newItem); // Add to top of history
-    lucide.createIcons({
-        nodes: [newItem.querySelector('i')]
-    });
+        renderBusinessSchedule();
+    }));
+    toolbar.querySelectorAll('[data-calendar-step]').forEach(button => button.addEventListener('click', () => {
+        const step = Number(button.dataset.calendarStep);
+        if (!step) scheduleAnchor = todayInIndia();
+        else if (scheduleMode === 'month') {
+            scheduleAnchor.setUTCDate(1);
+            scheduleAnchor.setUTCMonth(scheduleAnchor.getUTCMonth() + step);
+        } else scheduleAnchor.setUTCDate(scheduleAnchor.getUTCDate() + 7 * step);
+        renderBusinessSchedule();
+    }));
 }
 
 // --- NEW: Info Page (for footer) ---
@@ -1431,7 +1109,7 @@ function navigateToInfo(pageKey) {
         document.getElementById('info-page-content').innerHTML = data.content;
         const infoView = document.getElementById('info-view');
         if (infoView) infoView.classList.add('active-view');
-        lucide.createIcons();
+        window.lucide?.createIcons();
         window.scrollTo(0, 0);
     }
 }

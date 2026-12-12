@@ -7,16 +7,26 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.middleware.proxy_fix import ProxyFix
 import os
 import secrets
+import hashlib
+import hmac
+import requests
+from decimal import Decimal, InvalidOperation
+import math
+import re
+import click
+from datetime import timezone
+from sqlalchemy import func, inspect, text
+from sqlalchemy.exc import IntegrityError
 import smtplib
 from email.message import EmailMessage
 from urllib.parse import quote_plus
 from dotenv import load_dotenv
+from media_storage import MediaStorageError, delete_photo, read_photo, store_photo
 from datetime import timedelta, datetime
-import qrcode
 from io import BytesIO
+from PIL import Image, UnidentifiedImageError
 import json
 import base64
-from sqlalchemy import create_engine
 
 # Load environment variables from .env file
 load_dotenv()
@@ -30,15 +40,21 @@ DBNAME = os.getenv("dbname")
 
 if USER and PASSWORD and HOST and PORT and DBNAME:
     DATABASE_URL = f"postgresql+psycopg2://{USER}:{quote_plus(PASSWORD)}@{HOST}:{PORT}/{DBNAME}?sslmode=require"
-    print("✅ Supabase database configured!")
+    print('Supabase database configured')
 elif os.getenv("DATABASE_URL"):
     DATABASE_URL = os.getenv("DATABASE_URL")
     if DATABASE_URL.startswith("postgres://"):
         DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
-    print("✅ PostgreSQL database configured!")
+    print('PostgreSQL database configured')
 else:
-    print("⚠️  Database environment variables not set. Using SQLite placeholder.")
+    print('Using SQLite placeholder')
     DATABASE_URL = 'sqlite:///urvoic.db'
+
+IS_RENDER = os.environ.get('RENDER') == 'true'
+IS_PRODUCTION = IS_RENDER or os.environ.get('APP_ENV') == 'production'
+
+if IS_PRODUCTION and DATABASE_URL.startswith('sqlite'):
+    raise RuntimeError('PostgreSQL configuration is required in production')
 
 app = Flask(__name__)
 
@@ -48,10 +64,20 @@ app.wsgi_app = ProxyFix(
 
 _secret_key = os.environ.get('SECRET_KEY')
 if not _secret_key:
-    print("⚠️  SECRET_KEY not set in environment; generating ephemeral key for this process.")
+    if IS_PRODUCTION:
+        raise RuntimeError('SECRET_KEY is required in production')
+    print('generating ephemeral key')
     _secret_key = secrets.token_hex(32)
 
-app.config['SECRET_KEY'] = _secret_key
+app.config.update(
+    SECRET_KEY=_secret_key,
+    SESSION_COOKIE_SAMESITE='Lax',
+    REMEMBER_COOKIE_SAMESITE='Lax',
+    SESSION_COOKIE_SECURE=IS_PRODUCTION,
+    REMEMBER_COOKIE_SECURE=IS_PRODUCTION,
+    REMEMBER_COOKIE_HTTPONLY=True,
+    MAX_CONTENT_LENGTH=3 * 1024 * 1024,
+)
 app.config['SQLALCHEMY_DATABASE_URI'] = DATABASE_URL
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 if not DATABASE_URL.startswith('sqlite'):
@@ -65,6 +91,9 @@ def add_header(response):
     response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
     response.headers['Pragma'] = 'no-cache'
     response.headers['Expires'] = '0'
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['X-Frame-Options'] = 'DENY'
+    response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
     return response
 
 _raw_origins = os.environ.get('ALLOWED_ORIGINS', 'http://localhost:5000,http://127.0.0.1:5000')
@@ -72,7 +101,7 @@ ALLOWED_ORIGINS = [o.strip() for o in _raw_origins.split(',') if o.strip()]
 
 db = SQLAlchemy(app)
 CORS(app, origins=ALLOWED_ORIGINS, supports_credentials=True)
-socketio = SocketIO(app, cors_allowed_origins=ALLOWED_ORIGINS, async_mode='threading')
+socketio = SocketIO(app, async_mode='threading')
 login_manager = LoginManager()
 login_manager.init_app(app)
 login_manager.login_view = 'index'
@@ -90,9 +119,142 @@ _UNAPPROVED_EXEMPT_PATHS = {
 
 @app.before_request
 def enforce_approved_account():
+    if request.path.startswith('/api/') and request.method not in ('GET', 'HEAD', 'OPTIONS'):
+        origin = request.headers.get('Origin')
+        if origin and origin != request.host_url.rstrip('/') and origin not in ALLOWED_ORIGINS:
+            return jsonify({'success': False, 'message': 'Invalid request origin'}), 403
+        if request.is_json and not isinstance(request.get_json(silent=True), dict):
+            return jsonify({'success': False, 'message': 'Expected a JSON object'}), 400
+    if current_user.is_authenticated and current_user.society_id is not None:
+        society = db.session.get(Society, current_user.society_id)
+        if not society or society.name != current_user.society_name:
+            logout_user()
+            return jsonify({'success': False, 'message': 'Society membership needs review'}), 403
     if current_user.is_authenticated and not current_user.is_approved:
         if request.path.startswith('/api/') and request.path not in _UNAPPROVED_EXEMPT_PATHS:
             return jsonify({'success': False, 'message': 'Account pending admin approval'}), 403
+
+
+@login_manager.unauthorized_handler
+def handle_unauthorized():
+    if request.path.startswith('/api/'):
+        return jsonify({'success': False, 'message': 'Please log in again'}), 401
+    return redirect(url_for('index'))
+
+
+@app.errorhandler(KeyError)
+def handle_missing_field(error):
+    if request.path.startswith('/api/'):
+        return jsonify({'success': False, 'message': f'Missing required field: {error.args[0]}'}), 400
+    return 'Server error', 500
+
+
+def find_society(name):
+    if not isinstance(name, str) or not name.strip():
+        return None
+    return Society.query.filter(func.lower(func.trim(Society.name)) == name.strip().lower()).first()
+
+
+def api_timestamp(value):
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.isoformat()
+
+
+def society_today():
+    return datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+
+
+def can_view_visitor(visitor):
+    if not visitor or not visitor.society_name or visitor.society_name != current_user.society_name:
+        return False
+    return (current_user.role == 'admin' or is_guard_user(current_user)
+            or (is_household_user(current_user) and visitor.flat_number == current_user.flat_number))
+
+
+def can_enter_visitor(visitor):
+    if visitor.entry_time and visitor.guard_check_in_time:
+        return False
+    if visitor.status in ('inside', 'exited', 'denied', 'rejected'):
+        return False
+    if visitor.permission_status not in ('allowed', 'approved', 'pre-approved'):
+        return False
+    return not visitor.expected_date or visitor.expected_date == society_today()
+
+
+def check_in_visitor(visitor_id):
+    if not is_guard_user(current_user):
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    visitor = db.session.get(VisitorLog, visitor_id, with_for_update=True)
+    if not can_view_visitor(visitor):
+        return jsonify({'success': False, 'message': 'Visitor not found'}), 404
+    if not can_enter_visitor(visitor):
+        return jsonify({'success': False, 'message': 'Visitor does not have an active entry approval'}), 409
+    now = datetime.utcnow()
+    updated = VisitorLog.query.filter_by(id=visitor.id, status=visitor.status,
+        permission_status=visitor.permission_status, guard_check_in_time=None).update({
+            'entry_time': now, 'guard_check_in_time': now, 'status': 'inside',
+            'guard_id': current_user.id, 'guard_name': current_user.full_name,
+        }, synchronize_session='fetch')
+    if not updated:
+        db.session.rollback()
+        return jsonify({'success': False, 'message': 'Visitor entry has already changed'}), 409
+    if visitor.resident_id:
+        db.session.add(Notification(
+            user_id=visitor.resident_id, title='Visitor Arrived',
+            message=f'{visitor.visitor_name} has been checked in at the gate.',
+            notification_type='visitor_arrival', society_name=visitor.society_name, related_id=visitor.id,
+        ))
+    db.session.commit()
+    log_activity('Visitor Entry', f'Checked in visitor for flat {visitor.flat_number}', current_user)
+    socketio.emit('visitor_update', {'visitor_id': visitor_id, 'status': 'inside'},
+                  room=f'society_{visitor.society_name}')
+    if visitor.resident_id:
+        socketio.emit('visitor_arrived', {'visitor_id': visitor_id, 'visitor_name': visitor.visitor_name,
+            'message': 'Your visitor has been checked in.'}, room=f'user_{visitor.resident_id}')
+    return jsonify({'success': True, 'message': 'Visitor checked in'})
+
+
+def check_out_visitor(visitor_id):
+    if not is_guard_user(current_user):
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    visitor = db.session.get(VisitorLog, visitor_id, with_for_update=True)
+    if not can_view_visitor(visitor):
+        return jsonify({'success': False, 'message': 'Visitor not found'}), 404
+    now = datetime.utcnow()
+    updated = VisitorLog.query.filter_by(id=visitor.id, status='inside').update({
+        'exit_time': now, 'guard_check_out_time': now, 'status': 'exited',
+    }, synchronize_session='fetch')
+    if not updated:
+        db.session.rollback()
+        return jsonify({'success': False, 'message': 'Visitor is not checked in'}), 409
+    db.session.commit()
+    socketio.emit('visitor_update', {'visitor_id': visitor_id, 'status': 'exited'},
+                  room=f'society_{visitor.society_name}')
+    return jsonify({'success': True, 'message': 'Visitor checked out'})
+
+
+def is_household_user(user):
+    return user.user_type == 'resident' and user.role in ('resident', 'admin')
+
+
+def can_view_request(item):
+    if not item:
+        return False
+    if item.created_by_id == current_user.id or item.assigned_business_id == current_user.id:
+        return True
+    return bool(item.society_name and item.society_name == current_user.society_name
+                and (current_user.role == 'admin' or (item.is_public and is_household_user(current_user))))
+
+
+def parse_amount(value):
+    try:
+        amount = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return amount if math.isfinite(amount) and 0 < amount <= 21474836.47 else None
 
 
 def is_guard_user(user):
@@ -100,14 +262,10 @@ def is_guard_user(user):
 
 
 def business_serves_society(business, society_name):
-    if not business or business.user_type != 'business' or not society_name:
-        return False
-    if BusinessSociety.query.filter_by(business_id=business.id, society_name=society_name).first():
-        return True
-    if business.society_name:
-        societies = [s.strip() for s in business.society_name.split(',') if s.strip()]
-        return society_name in societies
-    return False
+    return bool(business and business.user_type == 'business' and business.is_approved
+        and society_name and BusinessSociety.query.filter_by(
+            business_id=business.id, society_name=society_name
+        ).first())
 
 
 def send_password_reset_email(to_email, token):
@@ -118,7 +276,7 @@ def send_password_reset_email(to_email, token):
     smtp_from = os.environ.get('SMTP_FROM') or smtp_user
 
     if not (smtp_host and smtp_user and smtp_password):
-        print(f"⚠️  SMTP not configured; password reset email not sent for {to_email}.")
+        print('Password reset email unavailable: SMTP is not configured.')
         return False
 
     msg = EmailMessage()
@@ -135,50 +293,59 @@ def send_password_reset_email(to_email, token):
     return True
 
 
-def upload_data_url_to_r2(data_url, folder='profile_photos', owner_id=None):
-    account_id = os.environ.get('R2_ACCOUNT_ID')
-    access_key = os.environ.get('R2_ACCESS_KEY_ID')
-    secret_key = os.environ.get('R2_SECRET_ACCESS_KEY')
-    bucket = os.environ.get('R2_BUCKET_NAME')
-    public_url = (os.environ.get('R2_PUBLIC_URL') or '').strip().rstrip('/')
-
-    if not (account_id and access_key and secret_key and bucket and public_url):
+def prepare_photo(value, max_size=(1280, 1280)):
+    if not value:
         return None
-
-    if not isinstance(data_url, str) or not data_url.startswith('data:image/'):
-        return None
-
+    if not isinstance(value, str) or not value.startswith('data:image/') or ';base64,' not in value:
+        raise ValueError('Choose a valid PNG, JPEG or WebP image')
     try:
-        header, b64_data = data_url.split(',', 1)
-        mime_part = header.split(';')[0]
-        ext = mime_part.split('/')[-1].lower()
-        if ext == 'jpeg':
-            ext = 'jpg'
-        if ext not in ('png', 'jpg', 'webp', 'gif'):
-            return None
-        image_bytes = base64.b64decode(b64_data)
-    except Exception:
-        return None
+        raw = base64.b64decode(value.split(',', 1)[1], validate=True)
+        if len(raw) > 2 * 1024 * 1024:
+            raise ValueError('Choose an image under 2 MB')
+        with Image.open(BytesIO(raw)) as image:
+            if image.format not in ('JPEG', 'PNG', 'WEBP') or image.width * image.height > 12_000_000:
+                raise ValueError('Unsupported image')
+            clean = image.convert('RGB')
+            clean.thumbnail(max_size)
+            output = BytesIO()
+            clean.save(output, format='JPEG', quality=85)
+            return 'data:image/jpeg;base64,' + base64.b64encode(output.getvalue()).decode('ascii')
+    except (OSError, Image.DecompressionBombError) as exc:
+        raise ValueError('Choose a valid PNG, JPEG or WebP image') from exc
 
-    import boto3
-    key_prefix = f"{folder}/{owner_id}_" if owner_id is not None else f"{folder}/"
-    object_key = f"{key_prefix}{secrets.token_hex(8)}.{ext}"
 
-    s3 = boto3.client(
-        's3',
-        endpoint_url=f"https://{account_id}.r2.cloudflarestorage.com",
-        aws_access_key_id=access_key,
-        aws_secret_access_key=secret_key,
-        region_name='auto',
-    )
-    content_type = 'image/jpeg' if ext == 'jpg' else f'image/{ext}'
-    s3.put_object(
-        Bucket=bucket,
-        Key=object_key,
-        Body=image_bytes,
-        ContentType=content_type,
-    )
-    return f"{public_url}/{object_key}"
+@app.errorhandler(MediaStorageError)
+def media_storage_error(error):
+    app.logger.warning('%s', error)
+    return jsonify({'success': False, 'message': 'Photo storage is temporarily unavailable'}), 503
+
+
+def image_response(value):
+    if value and value.startswith('data:image/jpeg;base64,'):
+        photo_bytes = base64.b64decode(value.split(',', 1)[1])
+    else:
+        photo_bytes = read_photo(value) if value else None
+    if photo_bytes is None:
+        response = jsonify({'success': False, 'message': 'Image not found'})
+        response.status_code = 404
+        return response
+    response = send_file(BytesIO(photo_bytes), mimetype='image/jpeg')
+    response.cache_control.private = True
+    response.cache_control.no_store = True
+    return response
+
+
+def remove_stored_photo(reference):
+    try:
+        delete_photo(reference)
+    except MediaStorageError as error:
+        app.logger.warning('%s after removing the Urvoic photo reference', error)
+
+
+def profile_photo_url(photo):
+    if photo and photo.startswith('r2:'):
+        return url_for('get_profile_photo')
+    return photo
 
 
 @app.context_processor
@@ -199,6 +366,7 @@ class User(UserMixin, db.Model):
     is_main_admin = db.Column(db.Boolean, default=False)
     is_approved = db.Column(db.Boolean, default=False)
     society_name = db.Column(db.String(200))
+    society_id = db.Column(db.Integer, db.ForeignKey('society.id', use_alter=True, name='fk_user_society'))
     flat_number = db.Column(db.String(50))
     business_name = db.Column(db.String(200))
     business_category = db.Column(db.String(100))
@@ -206,6 +374,10 @@ class User(UserMixin, db.Model):
     business_address = db.Column(db.String(500))
     profile_photo = db.Column(db.Text)
     in_out_status = db.Column(db.String(10), default='out')
+    __table_args__ = (
+        db.Index('uq_user_single_super_admin', text('(1)'), unique=True,
+                 postgresql_where=(role == 'super_admin'), sqlite_where=(role == 'super_admin')),
+    )
 
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
@@ -214,9 +386,22 @@ class User(UserMixin, db.Model):
         return check_password_hash(self.password_hash, password)
 
 
+class GoogleIdentity(db.Model):
+    subject = db.Column(db.String(255), primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), unique=True, nullable=False)
+
+
+class ProfileDetails(db.Model):
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), primary_key=True)
+    bio = db.Column(db.String(500), nullable=False, default='')
+    gender = db.Column(db.String(50), nullable=False, default='')
+    service_hours = db.Column(db.String(120), nullable=False, default='')
+
+
 class Society(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(200), nullable=False)
+    __table_args__ = (db.Index('uq_society_normalized_name', func.lower(func.trim(name)), unique=True),)
     address = db.Column(db.String(500), nullable=False)
     city_state_pincode = db.Column(db.String(200), nullable=False)
     total_blocks = db.Column(db.Integer)
@@ -225,6 +410,7 @@ class Society(db.Model):
 
 
 class MaintenanceRequest(db.Model):
+    photo = db.Column(db.Text)
     id = db.Column(db.Integer, primary_key=True)
     title = db.Column(db.String(200), nullable=False)
     description = db.Column(db.Text, nullable=False)
@@ -246,6 +432,7 @@ class MaintenanceRequest(db.Model):
 
 
 class Review(db.Model):
+    photo = db.Column(db.Text)
     id = db.Column(db.Integer, primary_key=True)
     rating = db.Column(db.Integer, nullable=False)
     review_text = db.Column(db.Text, nullable=False)
@@ -294,6 +481,12 @@ class Announcement(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class AnnouncementReceipt(db.Model):
+    announcement_id = db.Column(db.Integer, db.ForeignKey('announcement.id', ondelete='CASCADE'), primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='CASCADE'), primary_key=True)
+    seen_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
 class GuardShift(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     guard_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
@@ -326,7 +519,7 @@ class VisitorLog(db.Model):
     permission_status = db.Column(db.String(20), default='pending')
     qr_code_link = db.Column(db.Text)
     is_pre_approved = db.Column(db.Boolean, default=False)
-    entry_time = db.Column(db.DateTime, default=datetime.utcnow)
+    entry_time = db.Column(db.DateTime)
     exit_time = db.Column(db.DateTime)
     guard_check_in_time = db.Column(db.DateTime)
     guard_check_out_time = db.Column(db.DateTime)
@@ -376,7 +569,14 @@ class ShiftReport(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class BillAttachment(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    photo = db.Column(db.Text, nullable=False)
+
+
 class Payment(db.Model):
+    attachment_id = db.Column(db.Integer, db.ForeignKey('bill_attachment.id'))
+
     id = db.Column(db.Integer, primary_key=True)
     payer_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     payer_name = db.Column(db.String(100))
@@ -392,6 +592,13 @@ class Payment(db.Model):
     paid_date = db.Column(db.DateTime)
     maintenance_request_id = db.Column(db.Integer, db.ForeignKey('maintenance_request.id'))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class PaymentCheckout(db.Model):
+    payment_id = db.Column(db.Integer, db.ForeignKey('payment.id'), primary_key=True)
+    order_id = db.Column(db.String(80), unique=True, nullable=False)
+    amount_paise = db.Column(db.Integer, nullable=False)
+    gateway_payment_id = db.Column(db.String(80), unique=True)
 
 
 @login_manager.user_loader
@@ -458,6 +665,7 @@ class Earnings(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     provider_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     booking_id = db.Column(db.Integer, db.ForeignKey('business_booking.id'))
+    payment_id = db.Column(db.Integer, db.ForeignKey('payment.id'), unique=True)
     amount = db.Column(db.Float)
     status = db.Column(db.String(20), default='Pending Confirmation')
     transaction_date = db.Column(db.DateTime, default=datetime.utcnow)
@@ -482,8 +690,36 @@ class Gate(db.Model):
     updated_by_name = db.Column(db.String(100))
 
 
-with app.app_context():
-    db.create_all()
+if IS_RENDER:
+    from release_migrations import apply_release_migrations
+
+    with app.app_context():
+        apply_release_migrations(db.engine)
+elif DATABASE_URL.startswith('sqlite'):
+    with app.app_context():
+        db.create_all()
+        with db.engine.begin() as connection:
+            inspector = inspect(connection)
+            if 'photo' not in {column['name'] for column in inspector.get_columns('review')}:
+                connection.execute(text('ALTER TABLE review ADD COLUMN photo TEXT'))
+            if 'photo' not in {column['name'] for column in inspector.get_columns('maintenance_request')}:
+                connection.execute(text('ALTER TABLE maintenance_request ADD COLUMN photo TEXT'))
+            if 'service_hours' not in {column['name'] for column in inspector.get_columns('profile_details')}:
+                connection.execute(text("ALTER TABLE profile_details ADD COLUMN service_hours VARCHAR(120) NOT NULL DEFAULT ''"))
+            user_columns = {column['name'] for column in inspector.get_columns('user')}
+            earning_columns = {column['name'] for column in inspector.get_columns('earnings')}
+            if 'attachment_id' not in {column['name'] for column in inspector.get_columns('payment')}:
+                connection.execute(text('ALTER TABLE payment ADD COLUMN attachment_id INTEGER REFERENCES bill_attachment(id)'))
+            if 'society_id' not in user_columns:
+                connection.execute(text('ALTER TABLE "user" ADD COLUMN society_id INTEGER REFERENCES society(id)'))
+            if 'payment_id' not in earning_columns:
+                connection.execute(text('ALTER TABLE earnings ADD COLUMN payment_id INTEGER REFERENCES payment(id)'))
+            connection.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS uq_society_normalized_name ON society (lower(trim(name)))'))
+            connection.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS uq_earnings_payment ON earnings (payment_id)'))
+
+if __name__ == '__main__':
+    import sys
+    sys.modules.setdefault('app', sys.modules[__name__])
 
 from google_auth import google_auth
 app.register_blueprint(google_auth)
@@ -497,17 +733,17 @@ def index():
 @app.route('/api/signup', methods=['POST'])
 def signup():
     data = request.get_json() or {}
-    email = (data.get('email') or '').strip()
+    email = (data.get('email') or '').strip().lower()
     password = data.get('password') or ''
     full_name = (data.get('full_name') or '').strip()
     phone = (data.get('phone') or '').strip()
     requested_user_type = (data.get('user_type') or '').strip()
     requested_role = (data.get('role') or 'resident').strip()
 
-    if not email or not password or not full_name or requested_user_type not in ('resident', 'guard', 'business'):
+    if '@' not in email or not isinstance(password, str) or len(password) < 8 or not full_name or requested_user_type not in ('resident', 'guard', 'business'):
         return jsonify({'success': False, 'message': 'Invalid or missing signup fields'}), 400
 
-    if User.query.filter_by(email=email).first():
+    if User.query.filter(func.lower(User.email) == email).first():
         return jsonify({'success': False, 'message': 'Email already registered'}), 400
 
     if requested_user_type == 'business':
@@ -525,7 +761,10 @@ def signup():
     
     # --- FIX: Clean & Uppercase Flat Number ---
     clean_flat = data.get('flat_number', '').strip().upper() if data.get('flat_number') else None
-    clean_society = data.get('society_name', '').strip() if data.get('society_name') else None
+    society = find_society(data.get('society_name'))
+    if user_type != 'business' and (not society or (role == 'resident' and not clean_flat)):
+        return jsonify({'success': False, 'message': 'Select a registered society and provide your flat if applicable'}), 400
+    clean_society = society.name if user_type != 'business' else None
 
     user = User(email=email,
                 full_name=full_name,
@@ -534,6 +773,7 @@ def signup():
                 role=role,
                 is_main_admin=False,
                 society_name=clean_society,
+                society_id=society.id if user_type != 'business' else None,
                 flat_number=clean_flat,         # Using cleaned version
                 business_name=data.get('business_name'),
                 business_category=data.get('business_category'),
@@ -543,41 +783,52 @@ def signup():
     user.set_password(password)
 
     db.session.add(user)
-    db.session.commit()
+    try:
+        db.session.flush()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'success': False, 'message': 'Email already registered'}), 409
 
-    if user.user_type == 'business' and 'societies' in data:
-        for society_name in data['societies']:
-            business_society = BusinessSociety(business_id=user.id, society_name=society_name)
-            db.session.add(business_society)
-        db.session.commit()
+    if user_type == 'business':
+        db.session.add(ApprovalRequest(requester_id=user.id, requester_name=user.full_name,
+            requester_email=user.email, user_type='business', society_name=''))
 
     if not is_approved:
         approval_request = ApprovalRequest(
             requester_id=user.id,
             requester_name=user.full_name,
             requester_email=user.email,
-            user_type=user.user_type,
+            user_type=role,
             society_name=clean_society or ''
         )
         db.session.add(approval_request)
         db.session.commit()
         return jsonify({'success': True, 'message': 'Request submitted! Admin will review your application.'})
 
+    db.session.commit()
     session.permanent = True
     login_user(user, remember=True)
-    return jsonify({'success': True, 'message': 'Account created successfully!', 'user': {'id': user.id, 'name': user.full_name, 'user_type': user.user_type, 'role': user.role}})
+    return jsonify({'success': True, 'message': 'Business registered. Your society placement is pending review.', 'user': {'id': user.id, 'name': user.full_name, 'user_type': user.user_type, 'role': user.role}})
 
 
 @app.route('/api/login', methods=['POST'])
 def login():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
+    email, password = data.get('email'), data.get('password')
+    if not isinstance(email, str) or not isinstance(password, str) or not email.strip() or not password:
+        return jsonify({'success': False, 'message': 'Enter your email or username and password'}), 400
+    identifier = email.strip().lower()
+    if identifier == 'admin':
+        user = User.query.filter_by(role='super_admin').one_or_none()
+    else:
+        user = User.query.filter(func.lower(User.email) == identifier).first()
+        if user and user.role == 'super_admin':
+            user = None
 
-    user = User.query.filter_by(email=data['email']).first()
-
-    if not user or not user.check_password(data['password']):
+    if not user or not user.check_password(password):
         return jsonify({
             'success': False,
-            'message': 'Invalid email or password'
+            'message': 'Invalid credentials'
         }), 401
 
     if not user.is_approved:
@@ -593,6 +844,7 @@ def login():
     return jsonify({
         'success': True,
         'message': 'Login successful!',
+        'redirect_url': url_for('super_admin_dashboard') if user.role == 'super_admin' else None,
         'user': {
             'id': user.id,
             'name': user.full_name,
@@ -611,31 +863,59 @@ def logout():
     return jsonify({'success': True, 'message': 'Logged out successfully'})
 
 
+@app.route('/api/contact', methods=['POST'])
+def submit_contact():
+    data = request.get_json(silent=True) or {}
+    name, email, detail = (data.get(field) for field in ('name', 'email', 'message'))
+    if not all(isinstance(value, str) and value.strip() for value in (name, email, detail)):
+        return jsonify({'success': False, 'message': 'Complete all contact fields'}), 400
+    if len(name) > 100 or len(email) > 120 or len(detail) > 3000 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email):
+        return jsonify({'success': False, 'message': 'Enter a valid name, email and message'}), 400
+    host, user, password, recipient = (os.environ.get(key) for key in (
+        'SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD', 'CONTACT_EMAIL'))
+    if not all((host, user, password, recipient)):
+        return jsonify({'success': False, 'message': 'Contact form unavailable. Use the email shown below.'}), 503
+    msg = EmailMessage()
+    msg['Subject'] = 'Urvoic website enquiry'
+    msg['From'] = os.environ.get('SMTP_FROM') or user
+    msg['To'] = recipient
+    msg['Reply-To'] = email
+    msg.set_content(f'From {name}\n\n{detail}')
+    try:
+        with smtplib.SMTP(host, int(os.environ.get('SMTP_PORT', 587)), timeout=10) as server:
+            server.starttls()
+            server.login(user, password)
+            server.send_message(msg)
+    except (OSError, ValueError):
+        return jsonify({'success': False, 'message': 'Could not send the message. Use the email shown below.'}), 502
+    return jsonify({'success': True, 'message': 'Message sent'})
+
+
 @app.route('/api/forgot-password', methods=['POST'])
 def forgot_password():
     data = request.get_json() or {}
-    email = (data.get('email') or '').strip()
+    email = (data.get('email') or '').strip().lower()
     
-    user = User.query.filter_by(email=email).first() if email else None
-    if not user:
+    user = User.query.filter(func.lower(User.email) == email).first() if email else None
+    if not user or user.role == 'super_admin':
         return jsonify({
             'success': True,
-            'message': 'If an account exists with this email, a reset link has been sent.'
+            'message': 'If an account exists with this email, a reset code will be emailed.'
         })
     
     token = secrets.token_urlsafe(32)
-    reset_token = PasswordResetToken(user_id=user.id, token=token)
-    db.session.add(reset_token)
-    db.session.commit()
-    
+    reset_token = PasswordResetToken(user_id=user.id, token=hashlib.sha256(token.encode()).hexdigest())
     try:
-        send_password_reset_email(user.email, token)
-    except Exception as exc:
-        print(f"⚠️  Failed to send password reset email: {exc}")
+        if send_password_reset_email(user.email, token):
+            PasswordResetToken.query.filter_by(user_id=user.id, used=False).update({'used': True})
+            db.session.add(reset_token)
+            db.session.commit()
+    except (OSError, ValueError):
+        app.logger.warning('Password reset email could not be sent')
     
     return jsonify({
         'success': True,
-        'message': 'If an account exists with this email, a reset link has been sent.'
+        'message': 'If an account exists with this email, a reset code will be emailed.'
     })
 
 
@@ -645,13 +925,13 @@ def reset_password():
     token = data.get('token')
     new_password = data.get('new_password')
     
-    if not token or not new_password:
+    if not isinstance(token, str) or not token or not isinstance(new_password, str) or len(new_password) < 8:
         return jsonify({
             'success': False,
             'message': 'Token and new password are required'
         }), 400
     
-    reset_token = PasswordResetToken.query.filter_by(token=token, used=False).first()
+    reset_token = PasswordResetToken.query.filter_by(token=hashlib.sha256(token.encode()).hexdigest(), used=False).with_for_update().first()
     if not reset_token:
         return jsonify({
             'success': False,
@@ -665,14 +945,11 @@ def reset_password():
         }), 400
     
     user = User.query.get(reset_token.user_id)
-    if not user:
-        return jsonify({
-            'success': False,
-            'message': 'User not found'
-        }), 404
+    if not user or user.role == 'super_admin':
+        return jsonify({'success': False, 'message': 'Invalid or expired reset token'}), 400
     
     user.set_password(new_password)
-    reset_token.used = True
+    PasswordResetToken.query.filter_by(user_id=user.id, used=False).update({'used': True})
     db.session.commit()
     
     return jsonify({
@@ -683,15 +960,24 @@ def reset_password():
 
 @app.route('/api/register-society', methods=['POST'])
 def register_society():
-    data = request.get_json()
-
-    if User.query.filter_by(email=data['admin_email']).first():
+    data = request.get_json(silent=True) or {}
+    required = ('admin_email', 'admin_name', 'admin_phone', 'society_name', 'admin_flat_number',
+                'address', 'city_state_pincode', 'password')
+    if any(not isinstance(data.get(key), str) or not data[key].strip() for key in required):
+        return jsonify({'success': False, 'message': 'Complete all required society fields'}), 400
+    data = {**data, **{key: data[key].strip() for key in required if key != 'password'}}
+    email = data['admin_email'].lower()
+    if '@' not in email or len(data['password']) < 8:
+        return jsonify({'success': False, 'message': 'Use a valid email and a password of at least 8 characters'}), 400
+    if find_society(data['society_name']):
+        return jsonify({'success': False, 'message': 'Society is already registered'}), 409
+    if User.query.filter(func.lower(User.email) == email).first():
         return jsonify({
             'success': False,
             'message': 'Email already registered'
         }), 400
 
-    admin = User(email=data['admin_email'],
+    admin = User(email=email,
                  full_name=data['admin_name'],
                  phone=data['admin_phone'],
                  user_type='resident',
@@ -699,11 +985,15 @@ def register_society():
                  is_main_admin=True,
                  is_approved=True,
                  society_name=data['society_name'],
-                 flat_number=data['admin_flat_number'])
+                 flat_number=data['admin_flat_number'].upper())
     admin.set_password(data['password'])
 
     db.session.add(admin)
-    db.session.commit()
+    try:
+        db.session.flush()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'success': False, 'message': 'Email already registered'}), 409
 
     society = Society(name=data['society_name'],
                       address=data['address'],
@@ -713,7 +1003,13 @@ def register_society():
                       admin_id=admin.id)
 
     db.session.add(society)
-    db.session.commit()
+    try:
+        db.session.flush()
+        admin.society_id = society.id
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'success': False, 'message': 'Society is already registered'}), 409
 
     session.permanent = True
     login_user(admin, remember=True)
@@ -737,11 +1033,15 @@ def register_society():
 @app.route('/api/current-user')
 @login_required
 def current_user_info():
+    details = db.session.get(ProfileDetails, current_user.id)
     return jsonify({
         'success': True,
         'user': {
             'id': current_user.id,
             'full_name': current_user.full_name,
+            'bio': details.bio if details else '',
+            'gender': details.gender if details else '',
+            'service_hours': details.service_hours if details else '',
             'email': current_user.email,
             'phone': current_user.phone,
             'user_type': current_user.user_type,
@@ -750,7 +1050,7 @@ def current_user_info():
             'is_approved': current_user.is_approved,
             'society_name': current_user.society_name,
             'flat_number': current_user.flat_number,
-            'profile_photo': current_user.profile_photo,
+            'profile_photo': profile_photo_url(current_user.profile_photo),
             'business_name': current_user.business_name,
             'business_category': current_user.business_category,
             'business_description': current_user.business_description,
@@ -857,10 +1157,17 @@ def transfer_main_admin():
 @app.route('/api/maintenance-requests', methods=['POST'])
 @login_required
 def create_maintenance_request():
+    if not is_household_user(current_user) or not current_user.society_name:
+        return jsonify({'success': False, 'message': 'Only society residents can open a request'}), 403
     data = request.get_json()
+    try:
+        photo = prepare_photo(data.get('photo'))
+    except ValueError as error:
+        return jsonify({'success': False, 'message': str(error)}), 400
 
     request_obj = MaintenanceRequest(
         title=data['title'],
+        photo=photo,
         description=data['description'],
         request_type=data['request_type'],
         society_name=current_user.society_name,
@@ -871,8 +1178,10 @@ def create_maintenance_request():
         is_public=data.get('is_public', False)
     )
 
+    request_obj.photo = store_photo(request_obj.photo)
     db.session.add(request_obj)
     db.session.commit()
+    log_activity('Maintenance request submitted', request_obj.title, current_user)
 
     return jsonify({
         'success': True,
@@ -889,9 +1198,9 @@ def get_maintenance_requests():
 
     query = MaintenanceRequest.query
 
-    if current_user.user_type == 'resident':
+    if is_household_user(current_user):
         if current_user.role == 'admin':
-            query = query.filter_by(society_name=current_user.society_name, is_public=True)
+            query = query.filter_by(society_name=current_user.society_name)
         else:
             query = query.filter(
                 (MaintenanceRequest.created_by_id == current_user.id) |
@@ -900,6 +1209,9 @@ def get_maintenance_requests():
             )
     elif current_user.user_type == 'business':
         query = query.filter_by(assigned_business_id=current_user.id)
+
+    else:
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
 
     if request_type:
         query = query.filter_by(request_type=request_type)
@@ -918,6 +1230,7 @@ def get_maintenance_requests():
         
         result_list.append({
             'id': req.id,
+            'photo_url': url_for('maintenance_photo', request_id=req.id) if req.photo else None,
             'title': req.title,
             'description': req.description,
             'request_type': req.request_type,
@@ -930,7 +1243,7 @@ def get_maintenance_requests():
             'scheduled_date': req.scheduled_date,
             'scheduled_time': req.scheduled_time,
             'engaged': req.engaged,
-            'created_at': req.created_at.isoformat() if req.created_at else None
+            'created_at': api_timestamp(req.created_at) if req.created_at else None
         })
 
     return jsonify({
@@ -1003,7 +1316,7 @@ def assign_to_business(request_id):
             }), 403
 
     business = User.query.get(data['business_id'])
-    if not business or business.user_type != 'business':
+    if not business_serves_society(business, maintenance_request.society_name):
         return jsonify({
             'success': False,
             'message': 'Invalid business'
@@ -1037,7 +1350,10 @@ def approve_request(request_id):
             'message': 'Unauthorized'
         }), 403
 
+    if maintenance_request.status != 'pending':
+        return jsonify({'success': False, 'message': 'Booking is no longer pending'}), 409
     maintenance_request.status = 'in_progress'
+    maintenance_request.current_status = 'In Progress'
     maintenance_request.scheduled_date = data.get('scheduled_date')
     maintenance_request.scheduled_time = data.get('scheduled_time')
     db.session.commit()
@@ -1092,7 +1408,10 @@ def complete_request(request_id):
             'message': 'Unauthorized'
         }), 403
 
+    if maintenance_request.status not in ('in_progress', 'approved', 'completed'):
+        return jsonify({'success': False, 'message': 'Only an accepted booking can be completed'}), 409
     maintenance_request.status = 'completed'
+    maintenance_request.current_status = 'Completed'
     db.session.commit()
 
     return jsonify({
@@ -1119,12 +1438,14 @@ def update_request_status(request_id):
     
     log_activity('Request Status Updated', f"Changed status of '{maintenance_request.title}' to {maintenance_request.status}", current_user)
     
+    room = (f'society_{current_user.society_name}' if maintenance_request.is_public
+            else f'user_{maintenance_request.created_by_id}')
     socketio.emit('request_status_update', {
         'request_id': maintenance_request.id,
         'title': maintenance_request.title,
         'status': maintenance_request.status,
         'current_status': maintenance_request.current_status
-    }, room=f"society_{current_user.society_name}")
+    }, room=room)
     
     return jsonify({'success': True, 'message': 'Status updated successfully'})
 
@@ -1139,8 +1460,10 @@ def delete_maintenance_request(request_id):
     if current_user.role != 'admin' and maintenance_request.created_by_id != current_user.id:
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
     
+    photo = maintenance_request.photo
     db.session.delete(maintenance_request)
     db.session.commit()
+    remove_stored_photo(photo)
     
     log_activity('Request Deleted', f"Deleted maintenance request '{maintenance_request.title}'", current_user)
     
@@ -1218,24 +1541,57 @@ def get_businesses():
     })
 
 
+@app.route('/api/maintenance-requests/<int:request_id>/photo')
+@login_required
+def maintenance_photo(request_id):
+    item = db.session.get(MaintenanceRequest, request_id)
+    return image_response(item.photo if can_view_request(item) else None)
+
+
+@app.route('/api/reviews/targets')
+@login_required
+def review_targets():
+    if not is_household_user(current_user) or not current_user.society_name:
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    guards = User.query.filter_by(role='guard', is_approved=True, society_name=current_user.society_name).all()
+    providers = User.query.join(BusinessSociety, BusinessSociety.business_id == User.id).filter(
+        BusinessSociety.society_name == current_user.society_name,
+        User.user_type == 'business', User.is_approved.is_(True),
+    ).all()
+    return jsonify({'success': True, 'targets': [
+        {'id': item.id, 'name': item.business_name or item.full_name,
+         'category': 'guard' if item.role == 'guard' else 'business'} for item in guards + providers
+    ]})
+
+
+@app.route('/api/reviews/<int:review_id>/photo')
+@login_required
+def review_photo(review_id):
+    item = db.session.get(Review, review_id)
+    allowed = item and ((is_household_user(current_user) and current_user.society_name
+                         and item.society_name == current_user.society_name)
+                        or item.business_id == current_user.id)
+    return image_response(item.photo if allowed else None)
+
+
 @app.route('/api/reviews', methods=['POST'])
 @login_required
 def create_review():
     data = request.get_json() or {}
     
-    business = User.query.get(data.get('business_id'))
-    if not business or business.user_type != 'business':
-        return jsonify({
-            'success': False,
-            'message': 'Business not found'
-        }), 404
-    
-    if not business_serves_society(business, current_user.society_name):
-        return jsonify({
-            'success': False,
-            'message': 'Unauthorized'
-        }), 403
-    
+    if not is_household_user(current_user) or not current_user.society_name:
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    target_id = data.get('target_id', data.get('business_id'))
+    target = db.session.get(User, target_id) if isinstance(target_id, int) else None
+    same_society_guard = (target and is_guard_user(target) and target.is_approved
+                          and target.society_name == current_user.society_name)
+    if not same_society_guard and not business_serves_society(target, current_user.society_name):
+        return jsonify({'success': False, 'message': 'Review recipient not found'}), 404
+    try:
+        photo = prepare_photo(data.get('photo'))
+    except ValueError as error:
+        return jsonify({'success': False, 'message': str(error)}), 400
+
     try:
         rating = int(data.get('rating', 0))
     except (TypeError, ValueError):
@@ -1250,15 +1606,17 @@ def create_review():
     review = Review(
         rating=rating,
         review_text=review_text,
-        business_id=business.id,
+        business_id=target.id,
+        photo=photo,
         created_by_id=current_user.id,
         society_name=current_user.society_name
     )
     
+    review.photo = store_photo(review.photo)
     db.session.add(review)
     db.session.commit()
     
-    log_activity('Created Review', f"{current_user.full_name} reviewed a business", current_user)
+    log_activity('Created Review', f"{current_user.full_name} submitted a review", current_user)
     
     return jsonify({
         'success': True,
@@ -1286,15 +1644,20 @@ def get_reviews():
         query = query.filter_by(business_id=business_id)
     elif current_user.user_type == 'business':
         query = query.filter_by(business_id=current_user.id)
-    else:
+    elif is_household_user(current_user) and current_user.society_name:
         query = query.filter_by(society_name=current_user.society_name)
+    else:
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
     
     reviews = query.order_by(Review.created_at.desc()).all()
     
     review_list = []
     for review in reviews:
         reviewer = User.query.get(review.created_by_id)
+        target = db.session.get(User, review.business_id)
         review_list.append({
+            'photo_url': url_for('review_photo', review_id=review.id) if review.photo else None,
+            'target_name': (target.business_name or target.full_name) if target else 'Former member',
             'id': review.id,
             'rating': review.rating,
             'review_text': review.review_text,
@@ -1302,7 +1665,7 @@ def get_reviews():
             'created_by_id': review.created_by_id,
             'reviewer_name': reviewer.full_name if reviewer else 'Resident',
             'business_comment': review.business_comment,
-            'created_at': review.created_at.isoformat() if review.created_at else None
+            'created_at': api_timestamp(review.created_at) if review.created_at else None
         })
 
     return jsonify({
@@ -1387,7 +1750,7 @@ def get_chat_groups():
             'id': group.id,
             'name': group.name,
             'group_type': group.group_type,
-            'created_at': group.created_at.isoformat() if group.created_at else None
+            'created_at': api_timestamp(group.created_at) if group.created_at else None
         } for group in groups]
     })
 
@@ -1462,7 +1825,7 @@ def get_messages():
             'message': msg.message,
             'sender_id': msg.sender_id,
             'sender_name': msg.sender_name,
-            'created_at': msg.created_at.isoformat() if msg.created_at else None
+            'created_at': api_timestamp(msg.created_at) if msg.created_at else None
         } for msg in messages]
     })
 
@@ -1470,14 +1833,9 @@ def get_messages():
 @app.route('/api/activity-logs', methods=['GET'])
 @login_required
 def get_activity_logs():
-    limit = request.args.get('limit', 20, type=int)
+    limit = min(100, max(1, request.args.get('limit', 20, type=int)))
     context = request.args.get('context')
-    user_only = request.args.get('user_only', 'false').lower() == 'true'
-    
-    if user_only:
-        query = ActivityLog.query.filter_by(user_id=current_user.id)
-    else:
-        query = ActivityLog.query.filter_by(society_name=current_user.society_name)
+    query = ActivityLog.query.filter_by(user_id=current_user.id)
     
     if context:
         query = query.filter(ActivityLog.action.ilike(f'{context}%'))
@@ -1490,7 +1848,7 @@ def get_activity_logs():
         'description': log.description,
         'user_name': log.user_name,
         'user_type': log.user_type,
-        'created_at': log.created_at.isoformat() if log.created_at else None
+        'created_at': api_timestamp(log.created_at) if log.created_at else None
     } for log in logs]
     
     return jsonify({
@@ -1503,17 +1861,20 @@ def get_activity_logs():
 @app.route('/api/announcements', methods=['POST'])
 @login_required
 def create_announcement():
-    if current_user.role != 'admin':
+    if current_user.role != 'admin' or not current_user.society_name:
         return jsonify({
             'success': False,
             'message': 'Unauthorized'
         }), 403
     
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
+    title, content = data.get('title'), data.get('content')
+    if not isinstance(title, str) or not title.strip() or len(title.strip()) > 200 or not isinstance(content, str) or not content.strip() or len(content.strip()) > 10000:
+        return jsonify({'success': False, 'message': 'Enter an announcement title and message'}), 400
     
     announcement = Announcement(
-        title=data['title'],
-        content=data['content'],
+        title=title.strip(),
+        content=content.strip(),
         society_name=current_user.society_name,
         created_by_id=current_user.id
     )
@@ -1527,7 +1888,7 @@ def create_announcement():
         'id': announcement.id,
         'title': announcement.title,
         'content': announcement.content,
-        'created_at': announcement.created_at.isoformat() if announcement.created_at else None
+        'created_at': api_timestamp(announcement.created_at) if announcement.created_at else None
     }, room=f"society_{current_user.society_name}")
     
     return jsonify({
@@ -1537,22 +1898,63 @@ def create_announcement():
     })
 
 
+def announcement_feed_access():
+    return bool(current_user.society_name and current_user.role in ('resident', 'guard', 'admin'))
+
+
+def society_announcements():
+    return Announcement.query.filter_by(society_name=current_user.society_name)
+
+
+def unread_announcements():
+    return society_announcements().filter(~db.session.query(AnnouncementReceipt).filter(
+        AnnouncementReceipt.announcement_id == Announcement.id,
+        AnnouncementReceipt.user_id == current_user.id,
+    ).exists())
+
+
+def announcements_unread_count():
+    return unread_announcements().count() if current_user.role != 'admin' else 0
+
+
 @app.route('/api/announcements', methods=['GET'])
 @login_required
 def get_announcements():
-    announcements = Announcement.query.filter_by(
-        society_name=current_user.society_name
-    ).order_by(Announcement.created_at.desc()).all()
-    
-    return jsonify({
-        'success': True,
-        'announcements': [{
-            'id': ann.id,
-            'title': ann.title,
-            'content': ann.content,
-            'created_at': ann.created_at.isoformat() if ann.created_at else None
-        } for ann in announcements]
-    })
+    if not announcement_feed_access():
+        return jsonify({'success': False, 'message': 'Join a society to read announcements'}), 403
+    announcements = society_announcements().order_by(Announcement.created_at.desc(), Announcement.id.desc()).all()
+    seen = {receipt.announcement_id for receipt in AnnouncementReceipt.query.filter_by(user_id=current_user.id)}
+    return jsonify({'success': True, 'announcements': [{
+        'id': ann.id, 'title': ann.title, 'content': ann.content,
+        'unread': current_user.role != 'admin' and ann.id not in seen,
+        'created_at': api_timestamp(ann.created_at),
+    } for ann in announcements]})
+
+
+@app.route('/api/announcements/unread')
+@login_required
+def get_unread_announcements():
+    if not announcement_feed_access():
+        return jsonify({'success': False, 'message': 'Join a society to read announcements'}), 403
+    return jsonify({'success': True, 'unread_count': announcements_unread_count()})
+
+
+@app.route('/api/announcements/<int:announcement_id>/seen', methods=['POST'])
+@login_required
+def mark_announcement_seen(announcement_id):
+    if not announcement_feed_access() or current_user.role == 'admin':
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    item = society_announcements().filter_by(id=announcement_id).first()
+    if item is None:
+        return jsonify({'success': False, 'message': 'Announcement not found'}), 404
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+    insert = pg_insert if db.engine.dialect.name == 'postgresql' else sqlite_insert
+    statement = insert(AnnouncementReceipt).values(announcement_id=item.id, user_id=current_user.id)
+    db.session.execute(statement.on_conflict_do_nothing())
+    db.session.commit()
+    return jsonify({'success': True, 'unread_count': announcements_unread_count()})
 
 
 @app.route('/api/guard/shift', methods=['POST'])
@@ -1611,7 +2013,7 @@ def get_shift_history():
             'id': shift.id,
             'guard_name': shift.guard_name,
             'action': shift.action,
-            'timestamp': shift.timestamp.isoformat() if shift.timestamp else None
+            'timestamp': api_timestamp(shift.timestamp) if shift.timestamp else None
         } for shift in shifts]
     })
 
@@ -1646,97 +2048,22 @@ def get_residents():
 @app.route('/api/guard/residents', methods=['GET'])
 @login_required
 def get_residents_for_guard():
-    if current_user.role not in ['admin', 'guard']:
-        return jsonify({
-            'success': False,
-            'message': 'Unauthorized'
-        }), 403
-    
-    residents = User.query.filter_by(
-        society_name=current_user.society_name,
-        user_type='resident'
+    if current_user.role not in ('admin', 'guard') or not current_user.society_name:
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    residents = User.query.filter_by(society_name=current_user.society_name, user_type='resident',
+                                    is_approved=True).filter(User.role.in_(['resident', 'admin'])).order_by(
+        User.flat_number, User.full_name
     ).all()
-    
-    result = []
-    for res in residents:
-        family_members = FamilyMember.query.filter_by(resident_id=res.id).all()
-        vehicles = Vehicle.query.filter_by(resident_id=res.id).all()
-        
-        result.append({
-            'id': res.id,
-            'full_name': res.full_name,
-            'phone': res.phone,
-            'flat_number': res.flat_number,
-            'role': res.role,
-            'profile_photo': res.profile_photo,
-            'in_out_status': res.in_out_status or 'out',
-            'family_members': [{
-                'id': fm.id,
-                'name': fm.name,
-                'relationship': fm.relationship,
-                'age': fm.age,
-                'phone': fm.phone
-            } for fm in family_members],
-            'vehicles': [{
-                'id': v.id,
-                'vehicle_type': v.vehicle_type,
-                'vehicle_number': v.vehicle_number,
-                'vehicle_model': v.vehicle_model,
-                'vehicle_color': v.vehicle_color
-            } for v in vehicles]
-        })
-    
-    return jsonify({
-        'success': True,
-        'residents': result
-    })
+    return jsonify({'success': True, 'residents': [
+        {'id': user.id, 'full_name': user.full_name, 'flat_number': user.flat_number, 'phone': user.phone}
+        for user in residents
+    ]})
 
 
 @app.route('/api/guard/resident/<int:resident_id>/status', methods=['POST'])
 @login_required
 def update_resident_in_out_status(resident_id):
-    if current_user.role not in ['admin', 'guard']:
-        return jsonify({
-            'success': False,
-            'message': 'Unauthorized'
-        }), 403
-    
-    data = request.get_json()
-    status = data.get('status', 'out')
-    
-    if status not in ['in', 'out']:
-        return jsonify({
-            'success': False,
-            'message': 'Invalid status. Must be "in" or "out"'
-        }), 400
-    
-    resident = User.query.filter_by(
-        id=resident_id,
-        society_name=current_user.society_name,
-        user_type='resident'
-    ).first()
-    
-    if not resident:
-        return jsonify({
-            'success': False,
-            'message': 'Resident not found'
-        }), 404
-    
-    resident.in_out_status = status
-    db.session.commit()
-    
-    log_activity(
-        f"Resident {status.upper()}",
-        f"{resident.full_name} ({resident.flat_number}) marked as {status.upper()}",
-        current_user
-    )
-    
-    return jsonify({
-        'success': True,
-        'message': f'Resident marked as {status.upper()}',
-        'resident_id': resident_id,
-        'status': status
-    })
+    return jsonify({'success': False, 'message': 'Resident attendance tracking has been retired'}), 410
 
 
 @app.route('/api/guards', methods=['GET'])
@@ -1806,7 +2133,7 @@ def get_notifications():
             'message': n.message,
             'type': n.notification_type,
             'is_read': n.is_read,
-            'created_at': n.created_at.isoformat() if n.created_at else None
+            'created_at': api_timestamp(n.created_at) if n.created_at else None
         } for n in notifications],
         'unread_count': Notification.query.filter_by(user_id=current_user.id, is_read=False).count()
     })
@@ -1839,13 +2166,14 @@ def create_visitor_log():
     data = request.get_json()
     
     # --- FIX: Robust Matching ---
-    target_flat = data['flat_number'].strip()
+    target_flat = data['flat_number'].strip().upper()
     
     # Find ALL residents using case-insensitive search
     residents = User.query.filter(
-        User.flat_number.ilike(target_flat),
+        func.upper(User.flat_number) == target_flat.upper(),
         User.society_name == current_user.society_name,
-        User.user_type == 'resident'
+        User.role.in_(['resident', 'admin']),
+        User.is_approved.is_(True)
     ).all()
     
     # Link to first resident found (for DB record)
@@ -1865,7 +2193,8 @@ def create_visitor_log():
         is_pre_approved_service=data.get('is_pre_approved_service', False),
         service_provider_name=data.get('service_provider_name'),
         status='created',
-        permission_status='pending'
+        permission_status='pending',
+        entry_time=None
     )
     
     db.session.add(visitor)
@@ -1914,6 +2243,8 @@ def ask_visitor_permission(visitor_id):
             'message': 'Visitor not found'
         }), 404
     
+    if visitor.status not in ('created', 'pending', 'permission_requested'):
+        return jsonify({'success': False, 'message': 'Visitor already has an entry decision'}), 409
     visitor.permission_status = 'pending'
     visitor.status = 'permission_requested'
     db.session.commit()
@@ -1921,8 +2252,8 @@ def ask_visitor_permission(visitor_id):
     resident = User.query.filter_by(
         flat_number=visitor.flat_number,
         society_name=visitor.society_name,
-        user_type='resident'
-    ).first()
+        is_approved=True
+    ).filter(User.role.in_(['resident', 'admin'])).first()
     
     if resident:
         create_notification(
@@ -1956,15 +2287,13 @@ def ask_visitor_permission(visitor_id):
 def get_visitor_logs():
     query = VisitorLog.query
     
-    if current_user.role == 'guard':
+    if current_user.role == 'admin' or is_guard_user(current_user):
         query = query.filter_by(society_name=current_user.society_name)
-    elif current_user.user_type == 'resident':
+    elif is_household_user(current_user):
         query = query.filter_by(
             society_name=current_user.society_name,
             flat_number=current_user.flat_number
         )
-    elif current_user.role == 'admin':
-        query = query.filter_by(society_name=current_user.society_name)
     else:
         return jsonify({
             'success': False,
@@ -1995,14 +2324,14 @@ def get_visitor_logs():
             'guard_name': v.guard_name,
             'status': v.status,
             'permission_status': v.permission_status,
-            'entry_time': v.entry_time.isoformat() if v.entry_time else None,
-            'exit_time': v.exit_time.isoformat() if v.exit_time else None,
+            'entry_time': api_timestamp(v.entry_time) if v.entry_time else None,
+            'exit_time': api_timestamp(v.exit_time) if v.exit_time else None,
             'is_pre_approved_service': v.is_pre_approved_service,
             'service_provider_name': v.service_provider_name,
             'expected_date': v.expected_date,
             'expected_time': v.expected_time,
             'is_pre_approved': v.is_pre_approved,
-            'created_at': v.created_at.isoformat() if v.created_at else None
+            'created_at': api_timestamp(v.created_at) if v.created_at else None
         } for v in visitors]
     })
 
@@ -2010,7 +2339,7 @@ def get_visitor_logs():
 @app.route('/api/visitor-log/<int:visitor_id>/permission', methods=['POST'])
 @login_required
 def respond_visitor_permission(visitor_id):
-    if current_user.user_type != 'resident':
+    if not is_household_user(current_user):
         return jsonify({
             'success': False,
             'message': 'Unauthorized'
@@ -2019,12 +2348,14 @@ def respond_visitor_permission(visitor_id):
     data = request.get_json()
     visitor = VisitorLog.query.get(visitor_id)
     
-    if not visitor or visitor.flat_number != current_user.flat_number:
+    if not can_view_visitor(visitor) or visitor.flat_number != current_user.flat_number:
         return jsonify({
             'success': False,
             'message': 'Visitor not found'
         }), 404
     
+    if visitor.is_pre_approved or visitor.permission_status != 'pending':
+        return jsonify({'success': False, 'message': 'This arrival has already been reviewed'}), 409
     action = data.get('action')
     if action == 'allow':
         visitor.permission_status = 'allowed'
@@ -2061,251 +2392,7 @@ def respond_visitor_permission(visitor_id):
 @app.route('/api/visitor-log/<int:visitor_id>/exit', methods=['POST'])
 @login_required
 def visitor_exit(visitor_id):
-    if current_user.role != 'guard':
-        return jsonify({
-            'success': False,
-            'message': 'Unauthorized'
-        }), 403
-    
-    visitor = VisitorLog.query.get(visitor_id)
-    
-    if not visitor or visitor.society_name != current_user.society_name:
-        return jsonify({
-            'success': False,
-            'message': 'Visitor not found'
-        }), 404
-    
-    visitor.exit_time = datetime.utcnow()
-    visitor.status = 'exited'
-    db.session.commit()
-    
-    log_activity('Visitor Exit', f"Visitor {visitor.visitor_name} exited", current_user)
-    
-    return jsonify({
-        'success': True,
-        'message': 'Visitor exit logged'
-    })
-
-
-@app.route('/api/visitor-log/pre-approve', methods=['POST'])
-@login_required
-def pre_approve_visitor():
-    if current_user.user_type != 'resident':
-        return jsonify({
-            'success': False,
-            'message': 'Unauthorized'
-        }), 403
-    
-    data = request.get_json() or {}
-    
-    visitor = VisitorLog(
-        visitor_name=data['visitor_name'],
-        visitor_phone=data.get('visitor_phone') or 'N/A',
-        visitor_id_type=data.get('visitor_id_type'),
-        visitor_id_number=data.get('visitor_id_number'),
-        purpose=data.get('purpose'),
-        flat_number=current_user.flat_number,
-        society_name=current_user.society_name,
-        guard_id=None,
-        resident_id=current_user.id,
-        is_pre_approved=True,
-        expected_date=data.get('expected_date'),
-        expected_time=data.get('expected_time'),
-        is_pre_approved_service=data.get('is_service_provider', False),
-        service_provider_name=data.get('service_provider_name'),
-        status='pre_approved',
-        permission_status='allowed'
-    )
-    
-    db.session.add(visitor)
-    db.session.commit()
-    
-    log_activity('Pre-Approved Visitor', f"Resident pre-approved visitor {data['visitor_name']}", current_user)
-    
-    return jsonify({
-        'success': True,
-        'message': 'Visitor pre-approved successfully',
-        'visitor_id': visitor.id
-    })
-
-
-@app.route('/api/visitor-log/<int:visitor_id>/qr-code', methods=['GET'])
-@login_required
-def generate_visitor_qr_code(visitor_id):
-    visitor = VisitorLog.query.get(visitor_id)
-    
-    if not visitor or visitor.society_name != current_user.society_name:
-        return jsonify({
-            'success': False,
-            'message': 'Visitor not found'
-        }), 404
-    
-    if current_user.role == 'resident' and visitor.resident_id != current_user.id:
-        return jsonify({
-            'success': False,
-            'message': 'Unauthorized'
-        }), 403
-    
-    qr_data = {
-        'visitor_id': visitor.id,
-        'visitor_name': visitor.visitor_name,
-        'visitor_phone': visitor.visitor_phone,
-        'flat_number': visitor.flat_number,
-        'society_name': visitor.society_name,
-        'purpose': visitor.purpose,
-        'is_pre_approved': True,
-        'created_at': visitor.created_at.isoformat() if visitor.created_at else None
-    }
-    
-    qr = qrcode.QRCode(
-        version=1,
-        error_correction=qrcode.constants.ERROR_CORRECT_L,
-        box_size=10,
-        border=4,
-    )
-    qr.add_data(json.dumps(qr_data))
-    qr.make(fit=True)
-    
-    img = qr.make_image(fill_color="black", back_color="white")
-    
-    img_io = BytesIO()
-    img.save(img_io, 'PNG')
-    img_io.seek(0)
-    
-    return send_file(img_io, mimetype='image/png', as_attachment=True, download_name=f'visitor_qr_{visitor_id}.png')
-
-
-@app.route('/api/visitor-log/<int:visitor_id>/qr-code-base64', methods=['GET'])
-@login_required
-def get_visitor_qr_code_base64(visitor_id):
-    visitor = VisitorLog.query.get(visitor_id)
-    
-    if not visitor or visitor.society_name != current_user.society_name:
-        return jsonify({
-            'success': False,
-            'message': 'Visitor not found'
-        }), 404
-    
-    if current_user.role == 'resident' and visitor.resident_id != current_user.id:
-        return jsonify({
-            'success': False,
-            'message': 'Unauthorized'
-        }), 403
-    
-    qr_data = {
-        'visitor_id': visitor.id,
-        'visitor_name': visitor.visitor_name,
-        'visitor_phone': visitor.visitor_phone,
-        'flat_number': visitor.flat_number,
-        'society_name': visitor.society_name,
-        'purpose': visitor.purpose,
-        'is_pre_approved': True,
-        'created_at': visitor.created_at.isoformat() if visitor.created_at else None
-    }
-    
-    qr = qrcode.QRCode(
-        version=1,
-        error_correction=qrcode.constants.ERROR_CORRECT_L,
-        box_size=10,
-        border=4,
-    )
-    qr.add_data(json.dumps(qr_data))
-    qr.make(fit=True)
-    
-    img = qr.make_image(fill_color="black", back_color="white")
-    
-    img_io = BytesIO()
-    img.save(img_io, 'PNG')
-    img_io.seek(0)
-    
-    img_base64 = base64.b64encode(img_io.read()).decode('utf-8')
-    
-    return jsonify({
-        'success': True,
-        'qr_code': f'data:image/png;base64,{img_base64}',
-        'visitor': {
-            'id': visitor.id,
-            'visitor_name': visitor.visitor_name,
-            'flat_number': visitor.flat_number
-        }
-    })
-
-
-@app.route('/api/visitor-log/verify-qr', methods=['POST'])
-@login_required
-def verify_visitor_qr():
-    if current_user.role != 'guard':
-        return jsonify({
-            'success': False,
-            'message': 'Unauthorized'
-        }), 403
-    
-    data = request.get_json()
-    
-    try:
-        qr_data = json.loads(data['qr_data'])
-        visitor_id = qr_data.get('visitor_id')
-        
-        if not visitor_id:
-            return jsonify({
-                'success': False,
-                'message': 'Invalid QR code'
-            }), 400
-        
-        visitor = VisitorLog.query.get(visitor_id)
-        
-        if not visitor:
-            return jsonify({
-                'success': False,
-                'message': 'Visitor not found'
-            }), 404
-        
-        if visitor.society_name != current_user.society_name:
-            return jsonify({
-                'success': False,
-                'message': 'Visitor is for a different society'
-            }), 403
-        
-        if visitor.status == 'exited':
-            return jsonify({
-                'success': False,
-                'message': 'This visitor has already exited'
-            }), 400
-        
-        visitor.guard_id = current_user.id
-        visitor.guard_name = current_user.full_name
-        visitor.entry_time = datetime.utcnow()
-        
-        if visitor.status == 'pre_approved':
-            visitor.status = 'allowed'
-        
-        db.session.commit()
-        
-        log_activity('QR Verified', f"Guard verified QR for visitor {visitor.visitor_name}", current_user)
-        
-        return jsonify({
-            'success': True,
-            'message': 'Visitor verified successfully',
-            'visitor': {
-                'id': visitor.id,
-                'visitor_name': visitor.visitor_name,
-                'visitor_phone': visitor.visitor_phone,
-                'flat_number': visitor.flat_number,
-                'purpose': visitor.purpose,
-                'permission_status': visitor.permission_status,
-                'is_pre_approved_service': visitor.is_pre_approved_service
-            }
-        })
-    except json.JSONDecodeError:
-        return jsonify({
-            'success': False,
-            'message': 'Invalid QR code format'
-        }), 400
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'message': f'Error verifying QR code: {str(e)}'
-        }), 500
+    return jsonify({'success': False, 'message': 'Visitor exit recording has been retired'}), 410
 
 
 @app.route('/api/family-members', methods=['POST'])
@@ -2576,13 +2663,13 @@ def get_shift_reports():
             'id': r.id,
             'guard_name': r.guard_name,
             'shift_date': r.shift_date,
-            'shift_start_time': r.shift_start_time.isoformat() if r.shift_start_time else None,
-            'shift_end_time': r.shift_end_time.isoformat() if r.shift_end_time else None,
+            'shift_start_time': api_timestamp(r.shift_start_time) if r.shift_start_time else None,
+            'shift_end_time': api_timestamp(r.shift_end_time) if r.shift_end_time else None,
             'total_visitors': r.total_visitors,
             'total_service_providers': r.total_service_providers,
             'incidents': r.incidents,
             'notes': r.notes,
-            'created_at': r.created_at.isoformat() if r.created_at else None
+            'created_at': api_timestamp(r.created_at) if r.created_at else None
         } for r in reports]
     })
 
@@ -2591,36 +2678,14 @@ def get_shift_reports():
 @login_required
 def add_business_society():
     if current_user.user_type != 'business':
-        return jsonify({
-            'success': False,
-            'message': 'Unauthorized'
-        }), 403
-    
-    data = request.get_json()
-    
-    existing = BusinessSociety.query.filter_by(
-        business_id=current_user.id,
-        society_name=data['society_name']
-    ).first()
-    
-    if existing:
-        return jsonify({
-            'success': False,
-            'message': 'Society already added'
-        }), 400
-    
-    business_society = BusinessSociety(
-        business_id=current_user.id,
-        society_name=data['society_name']
-    )
-    
-    db.session.add(business_society)
-    db.session.commit()
-    
-    return jsonify({
-        'success': True,
-        'message': 'Society added successfully'
-    })
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    pending = ApprovalRequest.query.filter_by(requester_id=current_user.id,
+        user_type='business', status='pending').first()
+    if not pending:
+        db.session.add(ApprovalRequest(requester_id=current_user.id, requester_name=current_user.full_name,
+            requester_email=current_user.email, user_type='business', society_name=''))
+        db.session.commit()
+    return jsonify({'success': True, 'message': 'Society placement request submitted for review', 'pending': True})
 
 
 @app.route('/api/business/societies', methods=['GET'])
@@ -2639,7 +2704,7 @@ def get_business_societies():
         'societies': [{
             'id': s.id,
             'society_name': s.society_name,
-            'created_at': s.created_at.isoformat() if s.created_at else None
+            'created_at': api_timestamp(s.created_at) if s.created_at else None
         } for s in societies]
     })
 
@@ -2647,69 +2712,30 @@ def get_business_societies():
 @app.route('/api/business/societies/<int:society_id>', methods=['DELETE'])
 @login_required
 def delete_business_society(society_id):
-    if current_user.user_type != 'business':
-        return jsonify({
-            'success': False,
-            'message': 'Unauthorized'
-        }), 403
-    
-    society = BusinessSociety.query.get(society_id)
-    
-    if not society or society.business_id != current_user.id:
-        return jsonify({
-            'success': False,
-            'message': 'Society not found'
-        }), 404
-    
-    db.session.delete(society)
-    db.session.commit()
-    
-    return jsonify({
-        'success': True,
-        'message': 'Society removed successfully'
-    })
+    return jsonify({'success': False, 'message': 'Contact Urvoic support to remove a society placement'}), 403
 
 
 @app.route('/api/payments', methods=['POST'])
 @login_required
 def create_payment():
-    if current_user.role != 'admin' and current_user.user_type != 'business':
-        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-
-    data = request.get_json() or {}
-    payer_id = data.get('payer_id', current_user.id)
-    payer = User.query.get(payer_id)
-    if not payer:
-        return jsonify({'success': False, 'message': 'Payer not found'}), 404
-
-    if current_user.role == 'admin' and payer.society_name != current_user.society_name:
-        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    if current_user.user_type == 'business' and not business_serves_society(current_user, payer.society_name):
-        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-
-    payment = Payment(
-        payer_id=payer.id,
-        payer_name=data.get('payer_name', payer.full_name),
-        payee_id=current_user.id if current_user.user_type == 'business' else data.get('payee_id'),
-        payee_name=current_user.business_name or current_user.full_name if current_user.user_type == 'business' else data.get('payee_name'),
-        amount=data['amount'],
-        payment_type=data['payment_type'],
-        payment_method=data.get('payment_method'),
-        description=data.get('description'),
-        society_name=payer.society_name,
-        status=data.get('status', 'pending'),
-        due_date=data.get('due_date'),
-        maintenance_request_id=data.get('maintenance_request_id')
-    )
-    
+    if current_user.role != 'admin' or not current_user.society_name:
+        return jsonify({'success': False, 'message': 'Only society admins can issue bills'}), 403
+    data = request.get_json(silent=True) or {}
+    amount = parse_amount(data.get('amount'))
+    payer_id = data.get('payer_id')
+    payer = db.session.get(User, payer_id) if isinstance(payer_id, int) else None
+    if amount is None:
+        return jsonify({'success': False, 'message': 'Enter a positive amount'}), 400
+    if not payer or payer.role != 'resident' or not payer.is_approved or payer.society_name != current_user.society_name:
+        return jsonify({'success': False, 'message': 'Resident not found'}), 404
+    payment = Payment(payer_id=payer.id, payer_name=payer.full_name, payee_id=current_user.id,
+        payee_name=current_user.full_name, amount=amount, payment_type='society_bill',
+        description=data.get('description'), society_name=payer.society_name, status='pending',
+        due_date=data.get('due_date'))
     db.session.add(payment)
     db.session.commit()
-    
-    return jsonify({
-        'success': True,
-        'message': 'Payment created successfully',
-        'payment_id': payment.id
-    })
+    log_activity('Bill issued', f'Bill #{payment.id} issued to {payer.full_name}', current_user)
+    return jsonify({'success': True, 'message': 'Bill created', 'payment_id': payment.id})
 
 
 @app.route('/api/payments', methods=['GET'])
@@ -2718,14 +2744,14 @@ def get_payments():
     payment_type = request.args.get('type')
     status = request.args.get('status')
     
-    query = Payment.query
+    query = Payment.query.filter(Payment.payment_type.in_(['society_bill', 'maintenance']))
     
     if current_user.role == 'admin':
         query = query.filter_by(society_name=current_user.society_name)
-    elif current_user.user_type == 'business':
-        query = query.filter_by(payee_id=current_user.id)
+    elif current_user.role == 'resident':
+        query = query.filter_by(payer_id=current_user.id, society_name=current_user.society_name)
     else:
-        query = query.filter_by(payer_id=current_user.id)
+        return jsonify({'success': False, 'message': 'Payments are available to residents and society admins'}), 403
     
     if payment_type:
         query = query.filter_by(payment_type=payment_type)
@@ -2743,13 +2769,15 @@ def get_payments():
             'payee_name': p.payee_name,
             'amount': p.amount,
             'payment_type': p.payment_type,
+            'photo_url': url_for('payment_photo', payment_id=p.id) if p.attachment_id else None,
+            'online_available': p.payer_id == current_user.id and p.status == 'pending' and society_checkout_enabled(p),
             'payment_method': p.payment_method,
             'description': p.description,
             'status': p.status,
             'due_date': p.due_date,
             'flat_number': payer.flat_number if payer else 'N/A',
-            'paid_date': p.paid_date.isoformat() if p.paid_date else None,
-            'created_at': p.created_at.isoformat() if p.created_at else None
+            'paid_date': api_timestamp(p.paid_date) if p.paid_date else None,
+            'created_at': api_timestamp(p.created_at) if p.created_at else None
         })
     
     return jsonify({
@@ -2758,126 +2786,417 @@ def get_payments():
     })
 
 
+def razorpay_credentials():
+    key = os.environ.get('RAZORPAY_KEY_ID')
+    secret = os.environ.get('RAZORPAY_KEY_SECRET')
+    return (key, secret) if key and secret else None
+
+
+def society_checkout_enabled(payment):
+    allowed = {name.strip() for name in os.environ.get('RAZORPAY_SOCIETIES', '').split(',') if name.strip()}
+    if not payment.amount or payment.amount < 1:
+        return False
+    if payment.payment_type == 'platform_fee':
+        return bool(razorpay_credentials() and os.environ.get('RAZORPAY_PLATFORM_ENABLED', '').lower() == 'true')
+    return bool(razorpay_credentials() and payment.payment_type in ('society_bill', 'maintenance')
+                and payment.society_name in allowed)
+
+
+def razorpay_request(method, path, credentials, **options):
+    response = requests.request(method, f'https://api.razorpay.com/v1/{path}',
+                                auth=credentials, timeout=10, **options)
+    response.raise_for_status()
+    return response.json()
+
+
+def settle_gateway_payment(checkout, gateway_payment):
+    payment = db.session.get(Payment, checkout.payment_id, with_for_update=True)
+    db.session.refresh(checkout)
+    if (gateway_payment.get('order_id') != checkout.order_id
+            or gateway_payment.get('amount') != checkout.amount_paise
+            or gateway_payment.get('currency') != 'INR'
+            or gateway_payment.get('status') != 'captured'
+            or gateway_payment.get('amount_refunded', 0) != 0
+            or not gateway_payment.get('id')):
+        return jsonify({'success': False, 'message': 'Payment capture could not be verified'}), 409
+    if payment.status == 'paid':
+        if checkout.gateway_payment_id == gateway_payment['id']:
+            return jsonify({'success': True, 'message': 'Payment already confirmed'})
+        return jsonify({'success': False, 'message': 'Payment requires reconciliation'}), 409
+    checkout.gateway_payment_id = gateway_payment['id']
+    payment.status = 'paid'
+    payment.paid_date = datetime.utcnow()
+    payment.payment_method = 'razorpay'
+    db.session.commit()
+    return jsonify({'success': True, 'message': 'Payment confirmed'})
+
+
+@app.route('/api/payments/<int:payment_id>/verify', methods=['POST'])
+@login_required
+def verify_payment(payment_id):
+    if current_user.role not in ('resident', 'admin'):
+        return jsonify({'success': False, 'message': 'Only eligible bill recipients may pay'}), 403
+    credentials = razorpay_credentials()
+    if not credentials:
+        return jsonify({'success': False, 'message': 'Online payments are unavailable'}), 503
+    payment = db.session.get(Payment, payment_id)
+    checkout = db.session.get(PaymentCheckout, payment_id)
+    if not payment or payment.payer_id != current_user.id or (payment.payment_type == 'platform_fee') != (current_user.role == 'admin') or not checkout:
+        return jsonify({'success': False, 'message': 'Payment not found'}), 404
+    data = request.get_json(silent=True) or {}
+    gateway_id = data.get('razorpay_payment_id')
+    signature = data.get('razorpay_signature')
+    if not isinstance(gateway_id, str) or not re.fullmatch(r'pay_[A-Za-z0-9]+', gateway_id) or not isinstance(signature, str):
+        return jsonify({'success': False, 'message': 'Payment verification details are invalid'}), 400
+    expected = hmac.new(credentials[1].encode(), f'{checkout.order_id}|{gateway_id}'.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected.encode('ascii'), signature.encode()):
+        return jsonify({'success': False, 'message': 'Payment verification failed'}), 400
+    try:
+        gateway_payment = razorpay_request('GET', f'payments/{gateway_id}', credentials)
+    except (requests.RequestException, ValueError):
+        return jsonify({'success': False, 'message': 'Payment verification temporarily unavailable'}), 502
+    return settle_gateway_payment(checkout, gateway_payment)
+
+
+@app.route('/api/payments/razorpay/webhook', methods=['POST'])
+def razorpay_webhook():
+    secret = os.environ.get('RAZORPAY_WEBHOOK_SECRET')
+    if not secret:
+        return jsonify({'success': False}), 503
+    expected = hmac.new(secret.encode(), request.get_data(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected.encode('ascii'), request.headers.get('X-Razorpay-Signature', '').encode()):
+        return jsonify({'success': False}), 401
+    event = request.get_json(silent=True) or {}
+    if event.get('event') != 'payment.captured':
+        return jsonify({'success': True})
+    entity = event.get('payload', {}).get('payment', {}).get('entity', {})
+    checkout = PaymentCheckout.query.filter_by(order_id=entity.get('order_id')).first()
+    return settle_gateway_payment(checkout, entity) if checkout else (jsonify({'success': False}), 404)
+
+
 @app.route('/api/payments/<int:payment_id>/pay', methods=['POST'])
 @login_required
 def pay_payment(payment_id):
-    payment = Payment.query.get(payment_id)
-    
-    if not payment or payment.payer_id != current_user.id:
-        return jsonify({
-            'success': False,
-            'message': 'Payment not found'
-        }), 404
-    
-    data = request.get_json()
-    
-    payment.status = 'paid'
-    payment.paid_date = datetime.utcnow()
-    payment.payment_method = data.get('payment_method', payment.payment_method)
-    db.session.commit()
-    
-    log_activity('Payment Made', f"Payment of {payment.amount} made for {payment.payment_type}", current_user)
-    
-    return jsonify({
-        'success': True,
-        'message': 'Payment completed successfully'
-    })
+    if current_user.role not in ('resident', 'admin'):
+        return jsonify({'success': False, 'message': 'Only eligible bill recipients may pay'}), 403
+    payment = db.session.get(Payment, payment_id, with_for_update=True)
+    if not payment or payment.payer_id != current_user.id or (payment.payment_type == 'platform_fee') != (current_user.role == 'admin'):
+        return jsonify({'success': False, 'message': 'Payment not found'}), 404
+    if payment.status != 'pending':
+        return jsonify({'success': False, 'message': 'Bill is not pending'}), 409
+    credentials = razorpay_credentials()
+    if not credentials or not society_checkout_enabled(payment):
+        return jsonify({'success': False, 'message': 'Online payment is unavailable for this bill. Contact your society or service provider.'}), 409
+    try:
+        amount = Decimal(str(payment.amount)) * 100
+        if not amount.is_finite() or amount != amount.to_integral_value() or not 100 <= amount <= 2147483647:
+            raise ValueError('Invalid checkout amount')
+        paise = int(amount)
+    except (InvalidOperation, ValueError):
+        return jsonify({'success': False, 'message': 'Invalid bill amount'}), 400
+    checkout = db.session.get(PaymentCheckout, payment_id)
+    if not checkout:
+        try:
+            order = razorpay_request('POST', 'orders', credentials, json={
+                'amount': paise, 'currency': 'INR', 'receipt': f'urvoic-{payment.id}',
+            })
+            checkout = PaymentCheckout(payment_id=payment.id, order_id=order['id'], amount_paise=paise)
+            db.session.add(checkout)
+            db.session.commit()
+        except (requests.RequestException, KeyError, ValueError):
+            db.session.rollback()
+            return jsonify({'success': False, 'message': 'Could not open checkout. Try again shortly.'}), 502
+    return jsonify({'success': True, 'key': credentials[0], 'order_id': checkout.order_id,
+                    'amount': checkout.amount_paise, 'currency': 'INR'})
 
 
 @app.route('/api/payments/mark-paid', methods=['POST'])
 @login_required
 def admin_mark_payment_paid():
-    if current_user.role != 'admin':
+    return mark_payment_paid()
+
+
+def bill_form_values(data):
+    title = data.get('title')
+    description = data.get('description', '')
+    due_date = data.get('due_date')
+    amount = parse_amount(data.get('amount'))
+    if not isinstance(title, str) or not title.strip() or len(title.strip()) > 150:
+        raise ValueError('Enter a bill title of up to 150 characters')
+    if not isinstance(description, str) or len(description) > 2000:
+        raise ValueError('Enter a bill description of up to 2,000 characters')
+    if amount is None or Decimal(str(amount)) * 100 != (Decimal(str(amount)) * 100).to_integral_value():
+        raise ValueError('Enter a positive amount with up to two decimal places')
+    try:
+        if datetime.strptime(due_date, '%Y-%m-%d').date().isoformat() != due_date:
+            raise ValueError
+    except (ValueError, TypeError):
+        raise ValueError('Enter a valid due date') from None
+    return title.strip(), description.strip(), amount, due_date
+
+
+def enqueue_bill(payer, title, description, amount, due_date, payment_type, attachment=None):
+    payment = Payment(payer_id=payer.id, payer_name=payer.full_name, payee_id=current_user.id,
+        payee_name=current_user.full_name, amount=amount, payment_type=payment_type,
+        description=title + (' - ' + description if description else ''), society_name=payer.society_name,
+        status='pending', due_date=due_date, attachment_id=attachment.id if attachment else None)
+    db.session.add(payment)
+    db.session.flush()
+    db.session.add(Notification(user_id=payer.id, title='New bill',
+        message=f'{title}: INR {amount:,.2f} due on {due_date}', notification_type='payment',
+        society_name=payer.society_name, related_id=payment.id))
+    return payment
+
+
+@app.route('/api/payments/<int:payment_id>/photo')
+@login_required
+def payment_photo(payment_id):
+    payment = db.session.get(Payment, payment_id)
+    if not payment or not payment.attachment_id:
+        return image_response(None)
+    if payment.payment_type == 'platform_fee':
+        allowed = (current_user.id == payment.payee_id and current_user.role == 'super_admin') or (
+            current_user.id == payment.payer_id and current_user.role == 'admin')
+    else:
+        allowed = (current_user.role == 'admin' and payment.society_name == current_user.society_name) or (
+            current_user.role == 'resident' and payment.payer_id == current_user.id
+            and payment.society_name == current_user.society_name)
+    attachment = db.session.get(BillAttachment, payment.attachment_id) if allowed else None
+    if not attachment:
+        return image_response(None)
+    response = image_response(attachment.photo)
+    response.cache_control.private = True
+    response.cache_control.no_store = True
+    return response
+
+
+@app.route('/api/admin/bill-recipients')
+@login_required
+def bill_recipients():
+    if current_user.role != 'admin' or not current_user.society_name:
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    data = request.get_json()
-    payment = Payment.query.get(data.get('payment_id'))
-    
-    if not payment or payment.society_name != current_user.society_name:
-        return jsonify({'success': False, 'message': 'Payment not found'}), 404
-    
-    payment.status = 'paid'
-    payment.paid_date = datetime.utcnow()
+    users = User.query.filter_by(role='resident', user_type='resident', society_name=current_user.society_name,
+        is_approved=True).filter(User.flat_number != '').order_by(User.flat_number, User.full_name).all()
+    return jsonify({'success': True, 'residents': [{'id': user.id, 'name': user.full_name, 'flat': user.flat_number}
+                                                  for user in users]})
+
+
+@app.route('/api/platform-bills', methods=['GET', 'POST'])
+@login_required
+def platform_bills():
+    if current_user.role not in ('super_admin', 'admin'):
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    if request.method == 'POST':
+        if current_user.role != 'super_admin':
+            return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+        data = request.get_json(silent=True) or {}
+        recipient = data.get('recipient_id')
+        admin = db.session.get(User, recipient) if type(recipient) is int else None
+        if not admin or admin.role != 'admin' or not admin.is_approved or not admin.society_name:
+            return jsonify({'success': False, 'message': 'Select an active society admin'}), 404
+        try:
+            title, description, amount, due_date = bill_form_values(data)
+        except ValueError as error:
+            return jsonify({'success': False, 'message': str(error)}), 400
+        payment = enqueue_bill(admin, title, description, amount, due_date, 'platform_fee')
+        db.session.commit()
+        return jsonify({'success': True, 'message': 'Platform bill sent', 'payment_id': payment.id}), 201
+
+    query = Payment.query.filter_by(payment_type='platform_fee')
+    if current_user.role == 'admin':
+        query = query.filter_by(payer_id=current_user.id)
+    bills = query.order_by(Payment.created_at.desc(), Payment.id.desc()).all()
+    return jsonify({'success': True, 'bills': [{
+        'id': item.id, 'description': item.description, 'amount': item.amount, 'status': item.status,
+        'society': item.society_name, 'payer_name': item.payer_name, 'payee_name': item.payee_name,
+        'due_date': item.due_date, 'paid_date': api_timestamp(item.paid_date),
+        'method': item.payment_method,
+        'online_available': current_user.id == item.payer_id and item.status == 'pending' and society_checkout_enabled(item),
+    } for item in bills]})
+
+
+@app.route('/api/platform-bills/<int:payment_id>/record-payment', methods=['POST'])
+@login_required
+def record_platform_payment(payment_id):
+    if current_user.role != 'super_admin':
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    item = db.session.get(Payment, payment_id, with_for_update=True)
+    if not item or item.payment_type != 'platform_fee':
+        return jsonify({'success': False, 'message': 'Platform bill not found'}), 404
+    method = (request.get_json(silent=True) or {}).get('method')
+    if method not in ('bank_transfer', 'cash', 'upi'):
+        return jsonify({'success': False, 'message': 'Choose the method used to receive payment'}), 400
+    if item.status == 'paid':
+        return jsonify({'success': True, 'message': 'Payment already recorded'})
+    if item.status != 'pending' or db.session.get(PaymentCheckout, payment_id):
+        return jsonify({'success': False, 'message': 'This bill requires payment reconciliation'}), 409
+    item.status, item.paid_date, item.payment_method = 'paid', datetime.utcnow(), method
     db.session.commit()
-    
-    log_activity('Payment Marked Paid', f"Admin marked payment of ₹{payment.amount} as paid", current_user)
-    
-    return jsonify({'success': True, 'message': 'Payment marked as paid'})
+    return jsonify({'success': True, 'message': 'Payment receipt recorded'})
 
 
 @app.route('/api/admin/create-bill', methods=['POST'])
 @login_required
 def admin_create_bill():
-    if current_user.role != 'admin':
+    if current_user.role != 'admin' or not current_user.society_name:
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    data = request.get_json()
-    
-    title = data.get('title', '').strip()
-    amount = data.get('amount')
-    due_date = data.get('due_date')
-    description = data.get('description', '').strip()
-    photo = data.get('photo')
-    
-    if not title or not amount or not due_date:
-        return jsonify({'success': False, 'message': 'Title, amount, and due date are required'}), 400
-    
+    data = request.get_json(silent=True) or {}
     try:
-        amount = float(amount)
-        if amount <= 0:
-            return jsonify({'success': False, 'message': 'Amount must be greater than 0'}), 400
-    except (ValueError, TypeError):
-        return jsonify({'success': False, 'message': 'Invalid amount'}), 400
-    
-    approved_residents = User.query.filter_by(
-        society_name=current_user.society_name,
-        is_approved=True,
-        user_type='resident'
-    ).all()
-    
-    if not approved_residents:
-        return jsonify({'success': False, 'message': 'No approved residents found in this society'}), 400
-    
-    bills_created = 0
-    full_description = f"{title}"
-    if description:
-        full_description += f" - {description}"
-    
-    for resident in approved_residents:
-        payment = Payment(
-            payer_id=resident.id,
-            payer_name=resident.full_name,
-            payee_id=current_user.id,
-            payee_name=current_user.full_name,
-            amount=amount,
-            payment_type='society_bill',
-            description=full_description,
-            society_name=current_user.society_name,
-            status='pending',
-            due_date=due_date
-        )
-        db.session.add(payment)
-        
-        notification = Notification(
-            user_id=resident.id,
-            title='New Society Bill',
-            message=f'A new bill of ₹{amount} for "{title}" is due on {due_date}',
-            notification_type='payment',
-            society_name=current_user.society_name
-        )
-        db.session.add(notification)
-        
-        bills_created += 1
-    
+        title, description, amount, due_date = bill_form_values(data)
+        photo = prepare_photo(data.get('photo'))
+    except ValueError as error:
+        return jsonify({'success': False, 'message': str(error)}), 400
+    residents = User.query.filter_by(role='resident', user_type='resident', society_name=current_user.society_name,
+        is_approved=True).filter(User.flat_number != '')
+    recipient_id = data.get('recipient_id')
+    if recipient_id is not None:
+        if type(recipient_id) is not int:
+            return jsonify({'success': False, 'message': 'Select a valid resident'}), 400
+        residents = residents.filter_by(id=recipient_id)
+    recipients = residents.all()
+    if not recipients:
+        return jsonify({'success': False, 'message': 'No eligible residents found'}), 404
+    attachment = BillAttachment(photo=store_photo(photo)) if photo else None
+    if attachment:
+        db.session.add(attachment)
+        db.session.flush()
+    for resident in recipients:
+        enqueue_bill(resident, title, description, amount, due_date, 'society_bill', attachment)
     db.session.commit()
-    
-    log_activity('Bill Created', f'Admin created bill "{title}" of ₹{amount} for {bills_created} residents', current_user)
-    
-    return jsonify({
-        'success': True,
-        'message': f'Bill sent to {bills_created} residents successfully',
-        'bills_created': bills_created
+    log_activity('Bill Created', f'Created {title} for {len(recipients)} resident(s)', current_user)
+    return jsonify({'success': True, 'message': 'Bill sent', 'bills_created': len(recipients)})
+
+
+@app.cli.command('create-super-admin')
+@click.argument('email')
+@click.option('--name', default='Urvoic Super Admin', show_default=True)
+@click.option('--reset-password', is_flag=True, help='Set a new password for the existing account.')
+def create_super_admin(email, name, reset_password):
+    """Provision the platform administrator or reset its password from the server shell."""
+    email = email.strip().lower()
+    if '@' not in email or len(email) > 120 or not name.strip() or len(name) > 100:
+        raise click.ClickException('Enter a valid email and name.')
+    account = User.query.filter_by(role='super_admin').one_or_none()
+    if reset_password:
+        if not account or account.email.lower() != email:
+            raise click.ClickException('Enter the registered email for the existing account.')
+    else:
+        if account:
+            raise click.ClickException('The platform administrator account already exists.')
+        if User.query.filter(func.lower(User.email) == email).first():
+            raise click.ClickException('This email already belongs to an account.')
+        account = User(email=email, full_name=name.strip(), phone='', user_type='super_admin',
+                       role='super_admin', is_approved=True)
+        db.session.add(account)
+
+    password = click.prompt('Password', hide_input=True, confirmation_prompt=True)
+    if len(password) < 15:
+        raise click.ClickException('Use a unique password of at least 15 characters.')
+    account.set_password(password)
+    db.session.commit()
+    click.echo('Password updated.' if reset_password else 'Super Admin created.')
+
+
+@app.route('/dashboard/super-admin')
+@login_required
+def super_admin_dashboard():
+    if current_user.role != 'super_admin':
+        return redirect(url_for('index'))
+    return render_template('super_admin_dashboard.html')
+
+
+@app.route('/api/super-admin/overview')
+@login_required
+def super_admin_overview():
+    if current_user.role != 'super_admin':
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    societies = Society.query.order_by(Society.name).all()
+    accounts = User.query.filter(User.role != 'super_admin').order_by(User.id.desc()).limit(200).all()
+    society_admins = User.query.filter_by(role='admin').filter(User.society_name.is_not(None)).order_by(
+        User.society_name, User.full_name).all()
+    pending = ApprovalRequest.query.filter_by(user_type='business', status='pending').order_by(
+        ApprovalRequest.created_at.desc()
+    ).all()
+    memberships = BusinessSociety.query.join(User, User.id == BusinessSociety.business_id).add_entity(User).order_by(
+        BusinessSociety.society_name, User.business_name
+    ).all()
+    return jsonify({'success': True,
+        'societies': [{'id': item.id, 'name': item.name, 'admin_id': item.admin_id} for item in societies],
+        'society_admins': [{'id': item.id, 'name': item.full_name, 'email': item.email, 'phone': item.phone,
+                            'society': item.society_name, 'approved': bool(item.is_approved),
+                            'primary': bool(item.is_main_admin)} for item in society_admins],
+        'accounts': [{'id': item.id, 'name': item.business_name or item.full_name, 'email': item.email,
+                      'role': item.role, 'approved': item.is_approved,
+                      'society': item.society_name} for item in accounts],
+        'requests': [{'id': item.id, 'name': item.requester_name, 'email': item.requester_email,
+                      'society': item.society_name} for item in pending],
+        'memberships': [{'id': item.id, 'business': owner.business_name or owner.full_name,
+                         'society': item.society_name} for item, owner in memberships],
     })
+
+
+@app.route('/api/super-admin/business-requests/<int:request_id>', methods=['POST'])
+@login_required
+def super_admin_review_business(request_id):
+    if current_user.role != 'super_admin':
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    data = request.get_json(silent=True) or {}
+    action = data.get('action')
+    if action not in ('approve', 'reject'):
+        return jsonify({'success': False, 'message': 'Choose approve or reject'}), 400
+    approval = db.session.get(ApprovalRequest, request_id, with_for_update=True)
+    if not approval or approval.user_type != 'business' or approval.status != 'pending':
+        return jsonify({'success': False, 'message': 'Pending business request not found'}), 404
+    account = db.session.get(User, approval.requester_id, with_for_update=True)
+    if action == 'approve':
+        ids = data.get('society_ids')
+        if not isinstance(ids, list) or not ids or any(type(item) is not int for item in ids):
+            return jsonify({'success': False, 'message': 'Select at least one society'}), 400
+        societies = Society.query.filter(Society.id.in_(set(ids))).all()
+        if len(societies) != len(set(ids)):
+            return jsonify({'success': False, 'message': 'One or more societies were not found'}), 404
+        if not account or account.role != 'business' or not account.is_approved:
+            return jsonify({'success': False, 'message': 'Activate the provider before approving placement'}), 409
+        for society in societies:
+            if not business_serves_society(account, society.name):
+                db.session.add(BusinessSociety(business_id=account.id, society_name=society.name))
+    approval.status = 'approved' if action == 'approve' else 'rejected'
+    db.session.commit()
+    log_activity('Business membership reviewed', f'{approval.requester_name} – {approval.society_name}: {approval.status}', current_user)
+    return jsonify({'success': True, 'message': 'Business request ' + approval.status})
+
+
+@app.route('/api/super-admin/business-memberships/<int:membership_id>', methods=['DELETE'])
+@login_required
+def super_admin_remove_business(membership_id):
+    if current_user.role != 'super_admin':
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    membership = db.session.get(BusinessSociety, membership_id)
+    if not membership:
+        return jsonify({'success': False, 'message': 'Membership not found'}), 404
+    db.session.delete(membership)
+    db.session.commit()
+    log_activity('Business membership removed', f'Provider access removed for {membership.society_name}', current_user)
+    return jsonify({'success': True, 'message': 'Membership removed'})
+
+
+@app.route('/api/super-admin/accounts/<int:user_id>', methods=['PUT'])
+@login_required
+def super_admin_account(user_id):
+    if current_user.role != 'super_admin':
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    account = db.session.get(User, user_id, with_for_update=True)
+    active = (request.get_json(silent=True) or {}).get('active')
+    if not isinstance(active, bool):
+        return jsonify({'success': False, 'message': 'Choose an account status'}), 400
+    if not account or account.role == 'super_admin':
+        return jsonify({'success': False, 'message': 'Account not found'}), 404
+    account.is_approved = active
+    if active and account.role in ('resident', 'guard'):
+        ApprovalRequest.query.filter_by(requester_id=account.id, status='pending').update({'status': 'approved'})
+    db.session.commit()
+    log_activity('Account access changed', f'Account {account.id} {"enabled" if active else "suspended"}', current_user)
+    return jsonify({'success': True, 'message': 'Account enabled' if active else 'Account suspended'})
 
 
 @app.route('/dashboard/resident')
@@ -2925,7 +3244,7 @@ def business_dashboard():
 @app.route('/api/societies', methods=['GET'])
 def search_societies():
     search_term = request.args.get('search', '').lower()
-    societies = Society.query.filter(Society.name.ilike(f'%{search_term}%')).all()
+    societies = Society.query.filter(Society.name.ilike(f'%{search_term}%')).order_by(Society.name).limit(50).all()
     
     return jsonify({
         'success': True,
@@ -2935,6 +3254,37 @@ def search_societies():
             'address': s.address
         } for s in societies]
     })
+
+
+def review_account(user_id, action, role=None):
+    if current_user.role != 'admin' or not current_user.society_name:
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    user = db.session.get(User, user_id, with_for_update=True) if user_id else None
+    if (not user or user.is_approved or user.society_name != current_user.society_name
+            or user.role not in ('resident', 'guard') or (role and user.role != role)):
+        return jsonify({'success': False, 'message': 'Pending member not found'}), 404
+    requests = ApprovalRequest.query.filter_by(requester_id=user.id,
+        society_name=current_user.society_name, status='pending')
+    if action == 'approve':
+        user.is_approved = True
+        requests.update({'status': 'approved'})
+    else:
+        requests.delete()
+        PasswordResetToken.query.filter_by(user_id=user.id).delete()
+        GoogleIdentity.query.filter_by(user_id=user.id).delete()
+        db.session.delete(user)
+    db.session.commit()
+    return jsonify({'success': True, 'message': 'Request approved' if action == 'approve' else 'Request rejected'})
+
+
+def review_join_request(action):
+    if current_user.role != 'admin' or not current_user.society_name:
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    approval = db.session.get(ApprovalRequest, (request.get_json(silent=True) or {}).get('request_id'),
+                              with_for_update=True)
+    if not approval or approval.user_type == 'business' or approval.society_name != current_user.society_name or approval.status != 'pending':
+        return jsonify({'success': False, 'message': 'Pending request not found'}), 404
+    return review_account(approval.requester_id, action)
 
 
 @app.route('/api/admin/residents/pending', methods=['GET'])
@@ -2966,39 +3316,13 @@ def get_pending_residents():
 @app.route('/api/admin/residents/approve', methods=['POST'])
 @login_required
 def approve_resident():
-    if current_user.role != 'admin':
-        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    data = request.get_json()
-    user = User.query.get(data['user_id'])
-    
-    if not user or user.society_name != current_user.society_name:
-        return jsonify({'success': False, 'message': 'User not found'}), 404
-    
-    user.is_approved = True
-    db.session.commit()
-    log_activity('Resident Approved', f"Approved resident {user.full_name} (Flat {user.flat_number})", current_user)
-    
-    return jsonify({'success': True, 'message': 'Resident approved successfully'})
+    return review_account((request.get_json(silent=True) or {}).get('user_id'), 'approve', 'resident')
 
 
 @app.route('/api/admin/residents/reject', methods=['POST'])
 @login_required
 def reject_resident():
-    if current_user.role != 'admin':
-        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    data = request.get_json()
-    user = User.query.get(data['user_id'])
-    
-    if not user or user.society_name != current_user.society_name:
-        return jsonify({'success': False, 'message': 'User not found'}), 404
-    
-    db.session.delete(user)
-    db.session.commit()
-    log_activity('Resident Rejected', f"Rejected resident {user.full_name}", current_user)
-    
-    return jsonify({'success': True, 'message': 'Resident request rejected'})
+    return review_account((request.get_json(silent=True) or {}).get('user_id'), 'reject', 'resident')
 
 
 @app.route('/api/admin/residents/all', methods=['GET'])
@@ -3055,39 +3379,13 @@ def get_pending_guards():
 @app.route('/api/admin/guards/approve', methods=['POST'])
 @login_required
 def approve_guard():
-    if current_user.role != 'admin':
-        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    data = request.get_json()
-    user = User.query.get(data['user_id'])
-    
-    if not user or user.society_name != current_user.society_name:
-        return jsonify({'success': False, 'message': 'User not found'}), 404
-    
-    user.is_approved = True
-    db.session.commit()
-    log_activity('Guard Approved', f"Approved guard {user.full_name}", current_user)
-    
-    return jsonify({'success': True, 'message': 'Guard approved successfully'})
+    return review_account((request.get_json(silent=True) or {}).get('user_id'), 'approve', 'guard')
 
 
 @app.route('/api/admin/guards/reject', methods=['POST'])
 @login_required
 def reject_guard():
-    if current_user.role != 'admin':
-        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    data = request.get_json()
-    user = User.query.get(data['user_id'])
-    
-    if not user or user.society_name != current_user.society_name:
-        return jsonify({'success': False, 'message': 'User not found'}), 404
-    
-    db.session.delete(user)
-    db.session.commit()
-    log_activity('Guard Rejected', f"Rejected guard {user.full_name}", current_user)
-    
-    return jsonify({'success': True, 'message': 'Guard request rejected'})
+    return review_account((request.get_json(silent=True) or {}).get('user_id'), 'reject', 'guard')
 
 
 @app.route('/api/admin/guards/all', methods=['GET'])
@@ -3124,7 +3422,7 @@ def get_approval_requests():
     requests = ApprovalRequest.query.filter_by(
         society_name=current_user.society_name,
         status='pending'
-    ).all()
+    ).filter(ApprovalRequest.user_type != 'business').all()
     
     return jsonify({
         'success': True,
@@ -3134,7 +3432,7 @@ def get_approval_requests():
             'requester_name': req.requester_name,
             'requester_email': req.requester_email,
             'user_type': req.user_type,
-            'created_at': req.created_at.isoformat()
+            'created_at': api_timestamp(req.created_at)
         } for req in requests]
     })
 
@@ -3142,48 +3440,13 @@ def get_approval_requests():
 @app.route('/api/admin/approve-join-request', methods=['POST'])
 @login_required
 def approve_join_request():
-    if current_user.role != 'admin':
-        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    data = request.get_json()
-    req = ApprovalRequest.query.get(data['request_id'])
-    
-    if not req or req.society_name != current_user.society_name:
-        return jsonify({'success': False, 'message': 'Request not found'}), 404
-    
-    user = User.query.get(req.requester_id)
-    if user:
-        user.is_approved = True
-        log_activity('Request Approved', f"Approved {user.full_name} ({user.user_type})", current_user)
-        db.session.delete(req)
-        db.session.commit()
-        return jsonify({'success': True, 'message': 'Request approved'})
-    
-    return jsonify({'success': False, 'message': 'User not found'}), 404
+    return review_join_request('approve')
 
 
 @app.route('/api/admin/reject-join-request', methods=['POST'])
 @login_required
 def reject_join_request():
-    if current_user.role != 'admin':
-        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    data = request.get_json()
-    req = ApprovalRequest.query.get(data['request_id'])
-    
-    if not req or req.society_name != current_user.society_name:
-        return jsonify({'success': False, 'message': 'Request not found'}), 404
-    
-    user = User.query.get(req.requester_id)
-    if user:
-        user_name = user.full_name
-        db.session.delete(user)
-        log_activity('Request Rejected', f"Rejected {user_name}", current_user)
-        db.session.delete(req)
-        db.session.commit()
-        return jsonify({'success': True, 'message': 'Request rejected'})
-    
-    return jsonify({'success': False, 'message': 'User not found'}), 404
+    return review_join_request('reject')
 
 
 @app.route('/api/admin/promote-resident', methods=['POST'])
@@ -3261,35 +3524,6 @@ def delete_announcement(ann_id):
     return jsonify({'success': True, 'message': 'Announcement deleted'})
 
 
-@app.route('/api/visitors/pre-approve-admin', methods=['POST'])
-@login_required
-def admin_pre_approve_visitor():
-    if current_user.role != 'admin':
-        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    data = request.get_json()
-    
-    visitor = VisitorLog(
-        visitor_name=data['visitor_name'],
-        visitor_phone=data.get('visitor_phone', ''),
-        purpose=data.get('purpose', data.get('visitor_type', 'Guest')),
-        flat_number=data.get('flat_number', ''),
-        society_name=current_user.society_name,
-        resident_id=None,
-        permission_status='pre-approved',
-        status='pending',
-        is_pre_approved=True,
-        expected_date=data.get('expected_date'),
-        expected_time=data.get('expected_time'),
-        entry_time=None
-    )
-    db.session.add(visitor)
-    db.session.commit()
-    
-    log_activity('Visitor Pre-Approved', f"Admin pre-approved visitor {visitor.visitor_name} for Flat {visitor.flat_number}", current_user)
-    
-    return jsonify({'success': True, 'message': 'Visitor pre-approved successfully', 'visitor_id': visitor.id})
-
 
 @app.route('/api/visitors/pending', methods=['GET'])
 @login_required
@@ -3311,15 +3545,15 @@ def get_pending_visitors_admin():
             'purpose': v.purpose,
             'flat_number': v.flat_number,
             'permission_status': v.permission_status,
-            'entry_time': v.entry_time.isoformat() if v.entry_time else None,
-            'created_at': v.created_at.isoformat() if v.created_at else None
+            'entry_time': api_timestamp(v.entry_time) if v.entry_time else None,
+            'created_at': api_timestamp(v.created_at) if v.created_at else None
         } for v in pending],
         'pending_visitors': [{
             'id': v.id,
             'visitor_name': v.visitor_name,
             'purpose': v.purpose,
             'flat_number': v.flat_number,
-            'entry_time': v.entry_time.isoformat() if v.entry_time else None
+            'entry_time': api_timestamp(v.entry_time) if v.entry_time else None
         } for v in pending]
     })
 
@@ -3336,6 +3570,8 @@ def approve_visitor_admin():
     if not visitor or visitor.society_name != current_user.society_name:
         return jsonify({'success': False, 'message': 'Visitor not found'}), 404
     
+    if visitor.status in ('inside', 'exited'):
+        return jsonify({'success': False, 'message': 'Visit has already started'}), 409
     visitor.permission_status = 'approved'
     db.session.commit()
     
@@ -3354,6 +3590,8 @@ def reject_visitor_admin():
     if not visitor or visitor.society_name != current_user.society_name:
         return jsonify({'success': False, 'message': 'Visitor not found'}), 404
     
+    if visitor.status in ('inside', 'exited'):
+        return jsonify({'success': False, 'message': 'Visit has already started'}), 409
     visitor.permission_status = 'rejected'
     db.session.commit()
     
@@ -3363,69 +3601,45 @@ def reject_visitor_admin():
 @app.route('/api/visitors/mark-entry', methods=['POST'])
 @login_required
 def guard_mark_visitor_entry():
-    if current_user.role != 'guard':
-        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    data = request.get_json()
-    visitor = VisitorLog.query.get(data['visitor_id'])
-    
-    if not visitor or visitor.society_name != current_user.society_name:
-        return jsonify({'success': False, 'message': 'Visitor not found'}), 404
-    
-    visitor.entry_time = datetime.utcnow()
-    visitor.guard_check_in_time = datetime.utcnow()
-    visitor.status = 'inside'
-    visitor.guard_id = current_user.id
-    visitor.guard_name = current_user.full_name
-    db.session.commit()
-    
-    log_activity('Visitor Entry', f"Guard {current_user.full_name} checked in visitor {visitor.visitor_name} for flat {visitor.flat_number}", current_user)
-    
-    if visitor.resident_id:
-        notification_title = 'Visitor Arrived' if visitor.is_pre_approved else 'Visitor Checked In'
-        notification_message = f"Your visitor {visitor.visitor_name} has arrived at the gate and has been checked in by {current_user.full_name}."
-        
-        notification = create_notification(
-            user_id=visitor.resident_id,
-            title=notification_title,
-            message=notification_message,
-            notification_type='visitor_arrival',
-            society_name=visitor.society_name,
-            related_id=visitor.id
-        )
-        
-        socketio.emit('visitor_arrived', {
-            'notification_id': notification.id,
-            'visitor_id': visitor.id,
-            'visitor_name': visitor.visitor_name,
-            'purpose': visitor.purpose,
-            'flat_number': visitor.flat_number,
-            'guard_name': current_user.full_name,
-            'entry_time': visitor.entry_time.isoformat() if visitor.entry_time else None,
-            'message': notification_message,
-            'is_pre_approved': visitor.is_pre_approved
-        }, room=f"user_{visitor.resident_id}")
-    
-    return jsonify({'success': True, 'message': 'Entry marked'})
+    return check_in_visitor((request.get_json(silent=True) or {}).get('visitor_id'))
 
 
 @app.route('/api/visitors/mark-exit', methods=['POST'])
 @login_required
 def guard_mark_visitor_exit():
-    if current_user.role != 'guard':
-        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    data = request.get_json()
-    visitor = VisitorLog.query.get(data['visitor_id'])
-    
-    if not visitor or visitor.society_name != current_user.society_name:
-        return jsonify({'success': False, 'message': 'Visitor not found'}), 404
-    
-    visitor.exit_time = datetime.utcnow()
-    visitor.status = 'exited'
+    return jsonify({'success': False, 'message': 'Visitor exit recording has been retired'}), 410
+
+
+@app.route('/api/visitor-log/pre-approve', methods=['POST'])
+@login_required
+def resident_preapprove_visitor():
+    if current_user.role != 'resident' or not current_user.society_name or not current_user.flat_number:
+        return jsonify({'success': False, 'message': 'Only residents with a registered flat can pre-approve visitors'}), 403
+    data = request.get_json(silent=True) or {}
+    name, purpose, date = (data.get(key) for key in ('visitor_name', 'purpose', 'expected_date'))
+    time = data.get('expected_time') or ''
+    phone = data.get('visitor_phone') or ''
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
+        return jsonify({'success': False, 'message': 'Enter a visitor name'}), 400
+    if not isinstance(purpose, str) or not purpose.strip() or len(purpose.strip()) > 200:
+        return jsonify({'success': False, 'message': 'Enter a visit purpose'}), 400
+    try:
+        if datetime.strptime(date, '%Y-%m-%d').date().isoformat() != date or date < society_today():
+            raise ValueError
+        if time and datetime.strptime(time, '%H:%M').strftime('%H:%M') != time:
+            raise ValueError
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'message': 'Choose a valid visit date and time'}), 400
+    if not isinstance(phone, str) or len(phone.strip()) > 20:
+        return jsonify({'success': False, 'message': 'Enter a valid phone number'}), 400
+    visitor = VisitorLog(visitor_name=name.strip(), visitor_phone=phone.strip(), purpose=purpose.strip(),
+        flat_number=current_user.flat_number, society_name=current_user.society_name,
+        resident_id=current_user.id, expected_date=date, expected_time=time,
+        is_pre_approved=True, status='pending', permission_status='pre-approved')
+    db.session.add(visitor)
     db.session.commit()
-    
-    return jsonify({'success': True, 'message': 'Exit marked'})
+    socketio.emit('expected_visitor_added', {'visitor_id': visitor.id}, room=f'society_{current_user.society_name}')
+    return jsonify({'success': True, 'message': 'Visitor pre-approved', 'visitor_id': visitor.id})
 
 
 @app.route('/api/visitors/expected', methods=['GET'])
@@ -3434,14 +3648,14 @@ def get_expected_visitors_guard():
     if current_user.role != 'guard':
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
     
-    today = datetime.utcnow().date()
+    today = society_today()
     expected = VisitorLog.query.filter(
         VisitorLog.society_name == current_user.society_name,
-        VisitorLog.permission_status.in_(['pre-approved', 'approved']),
+        VisitorLog.permission_status.in_(['approved', 'allowed', 'pre-approved']),
         VisitorLog.status != 'inside',
         VisitorLog.status != 'exited',
-        db.func.date(VisitorLog.entry_time) == today
-    ).all()
+        ((VisitorLog.expected_date == today) | VisitorLog.expected_date.is_(None) | (VisitorLog.expected_date == ''))
+    ).order_by(VisitorLog.created_at.desc()).limit(100).all()
     
     return jsonify({
         'success': True,
@@ -3451,7 +3665,8 @@ def get_expected_visitors_guard():
             'purpose': v.purpose,
             'flat_number': v.flat_number,
             'expected_date': v.expected_date,
-            'expected_time': v.expected_time
+            'expected_time': v.expected_time,
+            'is_pre_approved': bool(v.is_pre_approved)
         } for v in expected]
     })
 
@@ -3474,7 +3689,7 @@ def get_visitors_currently_inside():
             'visitor_name': v.visitor_name,
             'purpose': v.purpose,
             'flat_number': v.flat_number,
-            'entry_time': v.entry_time.isoformat() if v.entry_time else None
+            'entry_time': api_timestamp(v.entry_time) if v.entry_time else None
         } for v in inside]
     })
 
@@ -3506,7 +3721,7 @@ def get_gates():
             'id': g.id,
             'gate_name': g.gate_name,
             'status': g.status,
-            'updated_at': g.updated_at.isoformat() if g.updated_at else None,
+            'updated_at': api_timestamp(g.updated_at) if g.updated_at else None,
             'updated_by_name': g.updated_by_name
         } for g in gates]
     })
@@ -3515,70 +3730,34 @@ def get_gates():
 @app.route('/api/gates/<int:gate_id>/status', methods=['POST'])
 @login_required
 def update_gate_status(gate_id):
-    if current_user.role not in ['guard', 'admin']:
+    if current_user.role not in ('guard', 'admin') or not current_user.society_name:
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    gate = Gate.query.get(gate_id)
+    gate = db.session.get(Gate, gate_id)
     if not gate or gate.society_name != current_user.society_name:
         return jsonify({'success': False, 'message': 'Gate not found'}), 404
-    
-    data = request.get_json()
-    new_status = data.get('status')
-    
-    if new_status not in ['open', 'closed']:
+    status = (request.get_json(silent=True) or {}).get('status')
+    if status not in ('open', 'closed'):
         return jsonify({'success': False, 'message': 'Invalid status'}), 400
-    
-    old_status = gate.status
-    gate.status = new_status
-    gate.updated_at = datetime.utcnow()
-    gate.updated_by_id = current_user.id
-    gate.updated_by_name = current_user.full_name
-    db.session.commit()
-    
-    log_activity(
-        'Gate Status Changed',
-        f"{gate.gate_name} {new_status} by {current_user.full_name}",
-        current_user
-    )
-    
-    admins = User.query.filter_by(
-        society_name=current_user.society_name,
-        role='admin',
-        is_approved=True
-    ).all()
-    
-    for admin in admins:
-        notification = Notification(
-            user_id=admin.id,
-            title='Gate Status Update',
-            message=f"{gate.gate_name} has been {new_status} by {current_user.full_name}",
-            notification_type='gate_status',
-            related_id=gate.id,
-            society_name=current_user.society_name
-        )
-        db.session.add(notification)
-    
-    db.session.commit()
-    
-    socketio.emit('gate_status_changed', {
-        'gate_id': gate.id,
-        'gate_name': gate.gate_name,
-        'status': new_status,
-        'updated_by': current_user.full_name,
-        'society_name': current_user.society_name
-    }, room=current_user.society_name)
-    
-    return jsonify({
-        'success': True,
-        'message': f'{gate.gate_name} is now {new_status}',
-        'gate': {
-            'id': gate.id,
-            'gate_name': gate.gate_name,
-            'status': gate.status,
-            'updated_at': gate.updated_at.isoformat(),
-            'updated_by_name': gate.updated_by_name
-        }
+    message = f'{gate.gate_name} is now {status}'
+    changed = Gate.query.filter_by(id=gate_id).filter(Gate.status != status).update({
+        'status': status, 'updated_at': datetime.utcnow(),
+        'updated_by_id': current_user.id, 'updated_by_name': current_user.full_name,
     })
+    if changed:
+        members = User.query.filter_by(society_name=gate.society_name, is_approved=True).filter(
+            User.role.in_(['resident', 'guard', 'admin'])
+        ).with_entities(User.id).all()
+        db.session.add_all([Notification(user_id=member.id, title='Gate status updated',
+            message=f'{message} ({current_user.full_name})', notification_type='gate_status',
+            related_id=gate.id, society_name=gate.society_name) for member in members])
+    db.session.commit()
+    if changed:
+        log_activity('Gate Status Changed', message, current_user)
+        socketio.emit('gate_status_changed', {'gate_id': gate.id, 'status': status}, room=f'society_{gate.society_name}')
+    return jsonify({'success': True, 'message': message, 'gate': {
+        'id': gate.id, 'gate_name': gate.gate_name, 'status': gate.status,
+        'updated_at': api_timestamp(gate.updated_at), 'updated_by_name': gate.updated_by_name,
+    }})
 
 
 @app.route('/api/admin/dashboard/data', methods=['GET'])
@@ -3614,19 +3793,23 @@ def set_maintenance_amount():
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
     
     data = request.get_json()
-    amount = data['amount']
+    amount = parse_amount(data.get('amount'))
+    if amount is None:
+        return jsonify({'success': False, 'message': 'Enter a positive maintenance amount'}), 400
     month = data.get('month', datetime.utcnow().strftime('%B %Y'))
     
     residents = User.query.filter_by(
         user_type='resident',
         society_name=current_user.society_name,
         is_approved=True
-    ).all()
+    ).filter(User.role == 'resident', User.flat_number.is_not(None), User.flat_number != '').all()
     
     for resident in residents:
         payment = Payment(
             payer_id=resident.id,
             payer_name=resident.full_name,
+            payee_id=current_user.id,
+            payee_name=current_user.full_name,
             amount=amount,
             payment_type='maintenance',
             description=f'Maintenance for {month}',
@@ -3656,7 +3839,7 @@ def get_payments_overview():
     
     payments = Payment.query.filter_by(
         society_name=current_user.society_name,
-        payment_type='maintenance'
+        payment_type='maintenance', due_date=month
     ).all()
     
     collected = sum(p.amount for p in payments if p.status == 'paid')
@@ -3673,7 +3856,7 @@ def get_payments_overview():
             'amount': p.amount,
             'status': p.status,
             'due_date': p.due_date,
-            'paid_date': p.paid_date.isoformat() if p.paid_date else None
+            'paid_date': api_timestamp(p.paid_date) if p.paid_date else None
         } for p in payments]
     })
 
@@ -3683,21 +3866,20 @@ def get_payments_overview():
 def mark_payment_paid():
     if current_user.role != 'admin':
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    data = request.get_json()
-    payment = Payment.query.get(data['payment_id'])
-    
-    if not payment or payment.society_name != current_user.society_name:
-        return jsonify({'success': False, 'message': 'Payment not found'}), 404
-    
+    data = request.get_json(silent=True) or {}
+    payment = db.session.get(Payment, data.get('payment_id'), with_for_update=True) if data.get('payment_id') else None
+    if not payment or payment.society_name != current_user.society_name or payment.payment_type not in ('society_bill', 'maintenance'):
+        return jsonify({'success': False, 'message': 'Society bill not found'}), 404
+    if payment.status == 'paid':
+        return jsonify({'success': True, 'message': 'Payment already recorded'})
+    if payment.status != 'pending' or db.session.get(PaymentCheckout, payment.id):
+        return jsonify({'success': False, 'message': 'Bill requires payment reconciliation'}), 409
     payment.status = 'paid'
     payment.paid_date = datetime.utcnow()
     payment.payment_method = 'cash'
     db.session.commit()
-    
-    log_activity('Payment Marked Paid', f"Marked payment of ₹{payment.amount} from {payment.payer_name} as paid (cash)", current_user)
-    
-    return jsonify({'success': True, 'message': 'Payment marked as paid'})
+    log_activity('Payment Marked Paid', f'Recorded cash payment for bill {payment.id}', current_user)
+    return jsonify({'success': True, 'message': 'Cash payment recorded'})
 
 
 @app.route('/api/admin/payments/send-reminder', methods=['POST'])
@@ -3731,6 +3913,8 @@ def send_payment_reminder():
 @app.route('/api/chat-groups/society', methods=['GET'])
 @login_required
 def get_society_chat_groups():
+    if not current_user.society_name:
+        return jsonify({'success': False, 'message': 'Join a society to use society chat'}), 403
     society_group = ChatGroup.query.filter_by(
         society_name=current_user.society_name,
         group_type='society'
@@ -3757,7 +3941,7 @@ def get_society_chat_groups():
             'group_type': g.group_type,
             'last_message': last_msg.message if last_msg else None,
             'last_sender': last_msg.sender_name if last_msg else None,
-            'last_time': last_msg.created_at.isoformat() if last_msg and last_msg.created_at else None
+            'last_time': api_timestamp(last_msg.created_at) if last_msg and last_msg.created_at else None
         })
     
     return jsonify({'success': True, 'groups': groups_data})
@@ -3789,6 +3973,7 @@ def get_group_messages(group_id):
     
     messages = ChatMessage.query.filter_by(group_id=group_id).order_by(ChatMessage.created_at.desc()).limit(50).all()
     
+    users = {item.id: item for item in User.query.filter(User.id.in_({message.sender_id for message in messages})).all()}
     return jsonify({
         'success': True,
         'messages': [{
@@ -3796,10 +3981,27 @@ def get_group_messages(group_id):
             'message': m.message,
             'sender_id': m.sender_id,
             'sender_name': m.sender_name,
-            'created_at': m.created_at.isoformat() if m.created_at else None,
+            'avatar_url': url_for('chat_avatar', group_id=group.id, user_id=m.sender_id)
+            if users.get(m.sender_id) and users[m.sender_id].profile_photo else None,
+            'created_at': api_timestamp(m.created_at) if m.created_at else None,
             'is_mine': m.sender_id == current_user.id
         } for m in reversed(messages)]
     })
+
+
+@app.route('/api/chat-groups/<int:group_id>/avatar/<int:user_id>')
+@login_required
+def chat_avatar(group_id, user_id):
+    group = db.session.get(ChatGroup, group_id)
+    if not group or not group.society_name or group.society_name != current_user.society_name:
+        return image_response(None)
+    if not ChatMessage.query.filter_by(group_id=group_id, sender_id=user_id).first():
+        return image_response(None)
+    sender = db.session.get(User, user_id)
+    photo = sender.profile_photo if sender else None
+    if photo and photo.startswith('https://'):
+        return redirect(photo)
+    return image_response(photo)
 
 
 @app.route('/api/chat-groups/<int:group_id>/send', methods=['POST'])
@@ -3809,16 +4011,21 @@ def send_group_message(group_id):
     if not group or group.society_name != current_user.society_name:
         return jsonify({'success': False, 'message': 'Group not found'}), 404
     
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
+    content = data.get('message')
+    if not isinstance(content, str) or not content.strip() or len(content.strip()) > 2000:
+        return jsonify({'success': False, 'message': 'Enter a message of up to 2,000 characters'}), 400
     
     message = ChatMessage(
-        message=data['message'],
+        message=content.strip(),
         group_id=group_id,
         sender_id=current_user.id,
         sender_name=current_user.full_name
     )
     db.session.add(message)
     db.session.commit()
+    log_activity('Chat message sent', f'Sent a message in {group.name}', current_user)
+    socketio.emit('new_message', {'group_id': group_id, 'id': message.id}, room=f'chat_{group_id}')
     
     return jsonify({'success': True, 'message': 'Message sent', 'message_id': message.id})
 
@@ -3827,7 +4034,9 @@ def send_group_message(group_id):
 @login_required
 def submit_rating():
     data = request.get_json()
-    rating = data['rating']
+    rating = data.get('rating')
+    if not isinstance(rating, int) or isinstance(rating, bool) or not 1 <= rating <= 5:
+        return jsonify({'success': False, 'message': 'Choose a rating from 1 to 5'}), 400
     
     log_activity('Rated App', f"{current_user.full_name} rated Urvoic {rating}/5 stars", current_user)
     
@@ -3839,29 +4048,18 @@ def submit_rating():
 def get_admin_activity_log():
     if current_user.role != 'admin':
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    logs = ActivityLog.query.filter_by(
-        society_name=current_user.society_name
-    ).order_by(ActivityLog.created_at.desc()).limit(20).all()
-    
-    return jsonify({
-        'success': True,
-        'activities': [{
-            'id': l.id,
-            'action': l.action,
-            'description': l.description,
-            'user_name': l.user_name,
-            'created_at': l.created_at.isoformat() if l.created_at else None
-        } for l in logs]
-    })
+    return get_activity_logs()
 
 
 @app.route('/api/visitor-logs/history', methods=['GET'])
 @login_required
 def get_visitor_history():
-    visitors = VisitorLog.query.filter_by(
-        society_name=current_user.society_name
-    ).order_by(VisitorLog.created_at.desc()).limit(50).all()
+    if not current_user.society_name or (not is_guard_user(current_user) and not is_household_user(current_user)):
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    query = VisitorLog.query.filter_by(society_name=current_user.society_name)
+    if current_user.role == 'resident':
+        query = query.filter_by(flat_number=current_user.flat_number)
+    visitors = query.order_by(VisitorLog.created_at.desc()).limit(50).all()
     
     return jsonify({
         'success': True,
@@ -3872,12 +4070,12 @@ def get_visitor_history():
             'flat_number': v.flat_number,
             'status': v.status,
             'permission_status': v.permission_status,
-            'entry_time': v.entry_time.isoformat() if v.entry_time else None,
-            'exit_time': v.exit_time.isoformat() if v.exit_time else None,
+            'entry_time': api_timestamp(v.entry_time) if v.entry_time else None,
+            'exit_time': api_timestamp(v.exit_time) if v.exit_time else None,
             'is_pre_approved': v.is_pre_approved,
             'expected_date': v.expected_date,
             'expected_time': v.expected_time,
-            'created_at': v.created_at.isoformat() if v.created_at else None
+            'created_at': api_timestamp(v.created_at) if v.created_at else None
         } for v in visitors]
     })
 
@@ -3905,61 +4103,66 @@ def get_society_businesses():
     })
 
 
+@app.route('/api/profile', methods=['PUT'])
+@login_required
+def update_profile():
+    data = request.get_json(silent=True) or {}
+    field, value = data.get('field'), data.get('value')
+    limits = {'full_name': 100, 'phone': 20, 'bio': 500, 'gender': 50}
+    if current_user.role == 'business':
+        limits.update(business_name=200, business_category=100, business_address=500, service_hours=120)
+    if not isinstance(field, str) or field not in limits or not isinstance(value, str):
+        return jsonify({'success': False, 'message': 'This field cannot be changed here'}), 400
+    value = value.strip()
+    if len(value) > limits[field] or (field == 'full_name' and not value):
+        return jsonify({'success': False, 'message': 'Enter a valid profile value'}), 400
+    if field in ('bio', 'gender', 'service_hours'):
+        details = db.session.get(ProfileDetails, current_user.id)
+        if not details:
+            details = ProfileDetails(user_id=current_user.id)
+            db.session.add(details)
+        setattr(details, field, value)
+    else:
+        setattr(current_user, field, value)
+    db.session.commit()
+    log_activity('Profile updated', 'Updated your profile details', current_user)
+    return jsonify({'success': True, 'value': value})
+
+
+@app.route('/api/profile/photo', methods=['GET'])
+@login_required
+def get_profile_photo():
+    return image_response(current_user.profile_photo)
+
+
+@app.route('/api/profile/photo', methods=['DELETE'])
+@login_required
+def remove_profile_photo():
+    previous = current_user.profile_photo
+    current_user.profile_photo = None
+    db.session.commit()
+    remove_stored_photo(previous)
+    log_activity('Profile photo removed', 'Removed your profile photo', current_user)
+    return jsonify({'success': True, 'message': 'Profile photo removed'})
+
+
 @app.route('/api/profile/photo', methods=['POST'])
 @login_required
 def upload_profile_photo():
-    data = request.get_json()
-    if not data or 'photo' not in data:
-        return jsonify({'success': False, 'message': 'No photo provided'}), 400
-    
-    photo_value = data['photo']
-    r2_url = upload_data_url_to_r2(photo_value, folder='profile_photos', owner_id=current_user.id)
-    if r2_url:
-        photo_value = r2_url
-
-    current_user.profile_photo = photo_value
+    data = request.get_json(silent=True) or {}
+    try:
+        photo = prepare_photo(data.get('photo'), max_size=(640, 640))
+    except ValueError as error:
+        return jsonify({'success': False, 'message': str(error)}), 400
+    if not photo:
+        return jsonify({'success': False, 'message': 'Choose an image'}), 400
+    previous = current_user.profile_photo
+    current_user.profile_photo = store_photo(photo)
     db.session.commit()
-    
-    log_activity('Profile Photo Updated', f"{current_user.full_name} updated their profile photo", current_user)
-    
-    return jsonify({'success': True, 'message': 'Photo updated successfully', 'photo_url': photo_value})
-
-
-@app.route('/api/business/send-bill', methods=['POST'])
-@login_required
-def send_bill_to_resident():
-    if current_user.user_type != 'business':
-        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    data = request.get_json() or {}
-    resident = User.query.get(data.get('resident_id'))
-    if not resident or not business_serves_society(current_user, resident.society_name):
-        return jsonify({'success': False, 'message': 'Resident not found or unauthorized'}), 404
-    
-    payment = Payment(
-        payer_id=resident.id,
-        payer_name=resident.full_name,
-        payee_id=current_user.id,
-        payee_name=current_user.business_name or current_user.full_name,
-        society_name=resident.society_name,
-        payment_type='service',
-        description=data.get('description', 'Service charge'),
-        amount=float(data.get('amount', 0)),
-        status='pending',
-        due_date=(datetime.utcnow() + timedelta(days=7)).strftime('%Y-%m-%d'),
-        maintenance_request_id=data.get('maintenance_request_id')
-    )
-    
-    db.session.add(payment)
-    db.session.commit()
-    
-    log_activity('Bill Sent', f"{current_user.business_name} sent bill of ₹{data.get('amount')} for {data.get('description')}", current_user)
-    
-    return jsonify({
-        'success': True,
-        'message': 'Bill sent successfully',
-        'payment_id': payment.id
-    })
+    remove_stored_photo(previous)
+    log_activity('Profile photo updated', 'Updated your profile photo', current_user)
+    return jsonify({'success': True, 'message': 'Photo updated',
+                    'photo_url': profile_photo_url(current_user.profile_photo)})
 
 
 @app.route('/api/business/bookings', methods=['GET'])
@@ -3987,7 +4190,7 @@ def get_business_bookings():
             'created_by_id': b.created_by_id,
             'resident_name': creator.full_name if creator else 'Unknown',
             'resident_phone': creator.phone if creator else None,
-            'created_at': b.created_at.isoformat() if b.created_at else None
+            'created_at': api_timestamp(b.created_at) if b.created_at else None
         })
     
     return jsonify({
@@ -4057,9 +4260,10 @@ def get_business_stats():
 
 @socketio.on('connect')
 def handle_connect():
-    if hasattr(current_user, 'id') and current_user.is_authenticated:
+    if hasattr(current_user, 'id') and current_user.is_authenticated and current_user.is_approved:
         join_room(f"user_{current_user.id}")
-        join_room(f"society_{current_user.society_name}")
+        if current_user.society_name:
+            join_room(f"society_{current_user.society_name}")
 
 
 @socketio.on('disconnect')
@@ -4125,7 +4329,7 @@ def handle_send_message(data):
         'sender_id': current_user.id,
         'sender_name': current_user.full_name,
         'message': message_text,
-        'created_at': chat_message.created_at.isoformat() if chat_message.created_at else None
+        'created_at': api_timestamp(chat_message.created_at) if chat_message.created_at else None
     }, room=f"chat_{group_id}")
 
 
@@ -4152,20 +4356,10 @@ def demo_business():
 @app.route('/api/visitors', methods=['POST'])
 @login_required
 def create_visitor():
-    data = request.get_json()
-    visitor = VisitorLog(
-        visitor_name=data['visitor_name'],
-        visitor_phone=data['visitor_phone'],
-        purpose=data.get('purpose'),
-        flat_number=data.get('flat_number', current_user.flat_number),
-        society_name=current_user.society_name,
-        resident_id=current_user.id if current_user.user_type == 'resident' else None,
-        guard_id=current_user.id if current_user.user_type == 'guard' else None,
-        is_pre_approved=data.get('is_pre_approved', False)
+    return create_visitor_log() if is_guard_user(current_user) else (
+        jsonify({'success': False, 'message': 'Only the guard can register an arrival'}), 403
     )
-    db.session.add(visitor)
-    db.session.commit()
-    return jsonify({'success': True, 'visitor_id': visitor.id})
+
 
 @app.route('/api/visitors/<int:visitor_id>/approve', methods=['POST'])
 @login_required
@@ -4173,6 +4367,8 @@ def approve_visitor(visitor_id):
     visitor = VisitorLog.query.get(visitor_id)
     if not visitor or visitor.resident_id != current_user.id or visitor.society_name != current_user.society_name:
         return jsonify({'success': False}), 403
+    if visitor.status in ('inside', 'exited'):
+        return jsonify({'success': False, 'message': 'Visit has already started'}), 409
     visitor.status = 'approved'
     visitor.permission_status = 'approved'
     db.session.commit()
@@ -4182,7 +4378,7 @@ def approve_visitor(visitor_id):
 @login_required
 def upvote_request(req_id):
     req = MaintenanceRequest.query.get(req_id)
-    if not req or req.society_name != current_user.society_name:
+    if not can_view_request(req):
         return jsonify({'success': False, 'message': 'Request not found'}), 404
     
     existing_upvote = MaintenanceUpvote.query.filter_by(
@@ -4209,7 +4405,7 @@ def upvote_request(req_id):
 @login_required
 def add_comment(req_id):
     req = MaintenanceRequest.query.get(req_id)
-    if not req or req.society_name != current_user.society_name:
+    if not can_view_request(req):
         return jsonify({'success': False, 'message': 'Request not found'}), 404
     data = request.get_json() or {}
     comment_text = (data.get('comment') or '').strip()
@@ -4229,108 +4425,45 @@ def add_comment(req_id):
 @app.route('/api/admin/approve-user/<int:user_id>', methods=['POST'])
 @login_required
 def approve_user(user_id):
-    if current_user.role != 'admin':
-        return jsonify({'success': False}), 403
-    user = User.query.get(user_id)
-    if not user or user.society_name != current_user.society_name:
-        return jsonify({'success': False}), 404
-    user.is_approved = True
-    db.session.commit()
-    return jsonify({'success': True})
+    return review_account(user_id, 'approve')
+
 
 @app.route('/api/guard/visitor-checkin/<int:visitor_id>', methods=['POST'])
 @login_required
 def guard_checkin_visitor(visitor_id):
-    if not is_guard_user(current_user):
-        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    visitor = VisitorLog.query.get(visitor_id)
-    if not visitor or visitor.society_name != current_user.society_name:
-        return jsonify({'success': False, 'message': 'Visitor not found'}), 404
-    visitor.guard_check_in_time = datetime.utcnow()
-    visitor.guard_id = current_user.id
-    visitor.guard_name = current_user.full_name
-    visitor.status = 'inside'
-    db.session.commit()
-    socketio.emit('visitor_update', {'visitor_id': visitor_id, 'status': 'inside'}, room=f"society_{current_user.society_name}")
-    return jsonify({'success': True, 'message': 'Visitor checked in'})
+    return check_in_visitor(visitor_id)
+
 
 @app.route('/api/guard/visitor-checkout/<int:visitor_id>', methods=['POST'])
 @login_required
 def guard_checkout_visitor(visitor_id):
-    if not is_guard_user(current_user):
-        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    visitor = VisitorLog.query.get(visitor_id)
-    if not visitor or visitor.society_name != current_user.society_name:
-        return jsonify({'success': False, 'message': 'Visitor not found'}), 404
-    visitor.guard_check_out_time = datetime.utcnow()
-    visitor.exit_time = datetime.utcnow()
-    visitor.status = 'exited'
-    db.session.commit()
-    socketio.emit('visitor_update', {'visitor_id': visitor_id, 'status': 'exited'}, room=f"society_{current_user.society_name}")
-    return jsonify({'success': True, 'message': 'Visitor checked out'})
+    return jsonify({'success': False, 'message': 'Visitor exit recording has been retired'}), 410
+
 
 @app.route('/api/business/booking/<int:booking_id>/status', methods=['POST'])
 @login_required
 def update_booking_status(booking_id):
     if current_user.user_type != 'business':
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    data = request.get_json()
-    new_status = data.get('status')
-    request_obj = MaintenanceRequest.query.get(booking_id)
-    if not request_obj or request_obj.assigned_business_id != current_user.id:
-        return jsonify({'success': False, 'message': 'Booking not found'}), 404
-    old_status = request_obj.status
-    request_obj.status = new_status
-    request_obj.current_status = new_status
-    if new_status == 'Completed':
-        booking = BusinessBooking.query.filter_by(maintenance_request_id=booking_id, provider_id=current_user.id).first()
-        if booking:
-            booking.status = 'Completed'
-    db.session.commit()
-    log_activity('Booking Updated', f"Status changed from {old_status} to {new_status}", current_user)
-    return jsonify({'success': True, 'message': f'Status updated to {new_status}'})
+    status = (request.get_json(silent=True) or {}).get('status')
+    if not isinstance(status, str):
+        return jsonify({'success': False, 'message': 'Choose a valid booking status'}), 400
+    if status.lower() == 'completed':
+        return complete_request(booking_id)
+    if status.lower() in ('approved', 'in_progress'):
+        return approve_request(booking_id)
+    if status.lower() == 'denied':
+        return deny_request(booking_id)
+    return jsonify({'success': False, 'message': 'Choose a valid booking status'}), 400
 
-@app.route('/api/business/earnings', methods=['GET'])
-@login_required
-def get_business_earnings():
-    if current_user.user_type != 'business':
-        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    earnings_with_bookings = db.session.query(Earnings, BusinessBooking, MaintenanceRequest).outerjoin(
-        BusinessBooking, Earnings.booking_id == BusinessBooking.id
-    ).outerjoin(
-        MaintenanceRequest, BusinessBooking.maintenance_request_id == MaintenanceRequest.id
-    ).filter(Earnings.provider_id == current_user.id).order_by(Earnings.created_at.desc()).all()
-    
-    total_earnings = db.session.query(db.func.sum(Earnings.amount)).filter_by(provider_id=current_user.id, status='Confirmed').scalar() or 0
-    pending_earnings = db.session.query(db.func.sum(Earnings.amount)).filter_by(provider_id=current_user.id, status='Pending Confirmation').scalar() or 0
-    
-    earnings_data = []
-    for earning, booking, request in earnings_with_bookings:
-        earnings_data.append({
-            'id': earning.id,
-            'amount': earning.amount,
-            'status': earning.status,
-            'transaction_date': earning.transaction_date.isoformat() if earning.transaction_date else None,
-            'booking_id': booking.id if booking else None,
-            'booking_status': booking.status if booking else None,
-            'request_id': request.id if request else None,
-            'request_title': request.title if request else None,
-            'society_name': booking.society_name if booking else None
-        })
-    
-    return jsonify({
-        'success': True,
-        'total_earnings': total_earnings,
-        'pending_earnings': pending_earnings,
-        'earnings': earnings_data
-    })
+
+
 
 @app.route('/api/maintenance-requests/<int:req_id>/comments', methods=['GET'])
 @login_required
 def get_request_comments(req_id):
     req = MaintenanceRequest.query.get(req_id)
-    if not req or req.society_name != current_user.society_name:
+    if not can_view_request(req):
         return jsonify({'success': False, 'message': 'Request not found'}), 404
     comments = MaintenanceComment.query.filter_by(maintenance_request_id=req_id).order_by(MaintenanceComment.created_at.desc()).all()
     return jsonify({
@@ -4339,7 +4472,7 @@ def get_request_comments(req_id):
             'id': c.id,
             'user_name': c.user_name,
             'comment_text': c.comment_text,
-            'created_at': c.created_at.isoformat() if c.created_at else None
+            'created_at': api_timestamp(c.created_at) if c.created_at else None
         } for c in comments]
     })
 
@@ -4355,6 +4488,7 @@ def get_public_requests():
         'success': True,
         'requests': [{
             'id': r.id,
+            'photo_url': url_for('maintenance_photo', request_id=r.id) if r.photo else None,
             'title': r.title,
             'description': r.description,
             'status': r.status,
@@ -4362,7 +4496,7 @@ def get_public_requests():
             'upvotes': r.upvotes or 0,
             'comments_count': r.comments_count or 0,
             'flat_number': r.flat_number,
-            'created_at': r.created_at.isoformat() if r.created_at else None
+            'created_at': api_timestamp(r.created_at) if r.created_at else None
         } for r in requests]
     })
 

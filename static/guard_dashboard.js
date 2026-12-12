@@ -64,13 +64,10 @@ function navigateToView(viewId, addToHistory = true) {
         }
         
         window.scrollTo(0, 0);
-        lucide.createIcons();
+        window.lucide?.createIcons();
     }
 }
 
-function showGuardDashboardPage() {
-    navigateToView('guard-dashboard-view');
-}
 
 function getTimeAgo(date) {
     const seconds = Math.floor((new Date() - date) / 1000);
@@ -83,98 +80,36 @@ function getTimeAgo(date) {
 // --- MASTER "ON" SWITCH ---
 // This runs all the setup functions after the page loads.
 document.addEventListener('DOMContentLoaded', () => {
-    lucide.createIcons();
+    window.lucide?.createIcons();
     
     initRating();
     initSidebar();
     initProfileEdit();
     initVisitorLogPage();
-    initQrModal();
-    initMaintVisitorsPage();
+
     initShiftReportPage();
     initResidentsPage();
     initLogout();
-    initGuardPhotoUpload();
+
     initBackButtonHandling();
     initHomeLinkNav();
-    loadGuardDashboard();
+
     loadMyProfileData();
 });
 
-function initGuardPhotoUpload() {
-    const photoInput = document.getElementById('guard-photo-input');
-    if (!photoInput) return;
-    photoInput.addEventListener('change', (e) => {
-        const file = e.target.files[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (event) => {
-            const photoData = event.target.result;
-            fetch('/api/profile/photo', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ photo: photoData })
-            })
-            .then(res => res.json())
-            .then(data => {
-                if (data.success) {
-                    document.getElementById('guard-pic-placeholder').style.display = 'none';
-                    const img = document.getElementById('guard-profile-pic');
-                    img.src = photoData;
-                    img.style.display = 'block';
-                    showToast('Profile photo updated!', 'success');
-                    addGuardActivity('Profile photo updated');
-                } else {
-                    showToast('Failed to update photo', 'error');
-                }
-            })
-            .catch(err => showToast('Failed to upload photo', 'error'));
-        };
-        reader.readAsDataURL(file);
-    });
-}
 
 function addGuardActivity(text) {
     const list = document.querySelector('.activity-list');
     if (!list) return;
-    const time = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const time = new Date().toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
     const li = document.createElement('li');
     li.innerHTML = `<i data-lucide="check-circle" class="activity-icon-sm" style="color: var(--brand);"></i><span class="activity-text">${escapeHtml(text)}</span><span class="activity-timestamp">${escapeHtml(time)}</span>`;
     list.insertBefore(li, list.firstChild);
     lucide.createIcons({nodes: [li.querySelector('i')]});
 }
 
-function loadGuardDashboard() {
-    fetch('/api/visitors/inside')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                const countEl = document.getElementById('visitors-inside-count');
-                if (countEl) countEl.textContent = data.visitors_inside ? data.visitors_inside.length : 0;
-            }
-        })
-        .catch(err => console.log('Visitors loaded with defaults'));
 
-    fetch('/api/activity-logs?user_only=true')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success && data.activities) {
-                const list = document.querySelector('.activity-list');
-                if (list && data.activities.length > 0) {
-                    list.innerHTML = data.activities.slice(0, 5).map(act => `
-                        <li>
-                            <i data-lucide="activity" class="activity-icon-sm" style="color: var(--brand);"></i>
-                            <span class="activity-text">${escapeHtml(act.description)}</span>
-                        </li>
-                    `).join('');
-                    lucide.createIcons();
-                }
-            }
-        })
-        .catch(err => console.log('Activity loaded with defaults'));
-}
 
-window.addEventListener('load', loadGuardDashboard);
 
 function initLogout() {
     const logoutBtn = document.querySelector('.btn-logout');
@@ -190,15 +125,8 @@ function initLogout() {
 
 
 // --- Toast Notification Function ---
-function showToast(msg, type) {
-    const container = document.getElementById('toastContainer');
-    if (!container) return;
-    const toast = document.createElement('div');
-    toast.className = `toast ${type}`;
-    toast.innerHTML = `<div class="toast-content"><div class="toast-title">${type === 'success' ? 'Success' : 'Error'}</div><div class="toast-msg">${escapeHtml(msg)}</div></div>`;
-    container.appendChild(toast);
-    setTimeout(() => toast.classList.add('show'), 10);
-    setTimeout(() => { toast.classList.remove('show'); setTimeout(() => toast.remove(), 300); }, 3000);
+function showToast(message, type) {
+    window.urvoicToast(message, type);
 }
 
 // --- Rating Logic ---
@@ -474,7 +402,7 @@ function loadPendingPermissions() {
                         </div>
                     `;
                 }).join('');
-                lucide.createIcons();
+                window.lucide?.createIcons();
             } else {
                 list.innerHTML = '<p style="padding:16px;color:#666;text-align:center;">No pending permissions</p>';
             }
@@ -504,7 +432,7 @@ function loadVisitorHistory() {
                         </div>
                     `;
                 }).join('');
-                lucide.createIcons();
+                window.lucide?.createIcons();
             } else {
                 list.innerHTML = '<p style="padding:16px;color:#666;text-align:center;">No visitor history yet</p>';
             }
@@ -534,7 +462,7 @@ function denyVisitor(btn, name, flat) {
 }
 
 function addActivity(text) {
-    const now = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const now = new Date().toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
     activityLog.unshift({ text, time: now });
     if (activityLog.length > 10) activityLog.pop();
     updateActivityDisplay();
@@ -553,100 +481,15 @@ function updateActivityDisplay() {
     lucide.createIcons({nodes: list.querySelectorAll('i')});
 }
 
-function markMaintVisitorExit(button) {
-    const item = button.closest('.member-list-item');
-    if (!item) return;
-    const visitorNameEl = item.querySelector('.member-name');
-    const visitorName = visitorNameEl ? visitorNameEl.innerText : 'Visitor';
-    
-    item.remove();
-    showToast(`${visitorName} marked as Exited.`, 'success');
-}
+
 
 
 // --- Maintenance Visitors Page Logic (REPLACED) ---
 // This is the new function that handles all your requests
-function initMaintVisitorsPage() {
-    
-    // Listener 1: For the "Scheduled Services" list (Resident-booked)
-    const scheduledList = document.getElementById('scheduled-services-list');
-    if (scheduledList) {
-        scheduledList.addEventListener('click', function(e) {
-            const button = e.target.closest('.btn-approve.btn-check-in');
-            if (button) {
-                const item = button.closest('.member-list-item');
-                const name = item.dataset.name || 'Service Staff';
-                const detail = item.dataset.detail || 'N/A';
-                const icon = item.dataset.icon || 'hard-hat';
-                
-                // Call the check-in function
-                markServiceCheckIn(item, name, detail, icon);
-            }
-        });
-    }
 
-    // Listener 2: For the "Expected Businesses" list (1-Day Pass)
-    const businessesList = document.getElementById('expected-businesses-list');
-    if (businessesList) {
-        businessesList.addEventListener('click', function(e) {
-            const button = e.target.closest('.btn-approve.btn-check-in');
-            if (button) {
-                const item = button.closest('.member-list-item');
-                const name = item.dataset.name || 'Business Vendor';
-                const detail = item.dataset.detail || 'N/A';
-                const icon = item.dataset.icon || 'briefcase';
-                
-                // This calls the SAME check-in function
-                markServiceCheckIn(item, name, detail, icon);
-            }
-        });
-    }
-    
-    // Listener 3: For the "Staff Currently Inside" list
-    const insideList = document.getElementById('maint-inside-list');
-    if(insideList) {
-        insideList.addEventListener('click', function(e) {
-            // Check for the "Mark Exit" button
-            const exitButton = e.target.closest('.btn-exit');
-            if (exitButton) {
-                markMaintVisitorExit(exitButton);
-            }
-        });
-    }
-}
 
 // This is the new helper function for checking-in staff
-function markServiceCheckIn(item, name, detail, icon) {
-    const entryTime = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-    
-    const list = document.getElementById('maint-inside-list');
-    if (!list) return; // Safety check
-    
-    const newItem = document.createElement('div');
-    newItem.className = 'member-list-item';
-    
-    let iconName = ['hard-hat', 'briefcase', 'truck', 'user'].includes(icon) ? icon : 'hard-hat';
 
-    newItem.innerHTML = `
-        <div class="profile-pic-placeholder-sm" style="background-color: #eaf2ff;"><i data-lucide="${iconName}"></i></div>
-        <div class="member-info" style="flex-grow: 2;">
-            <div class="member-name">${escapeHtml(name)}</div>
-            <div class="member-detail">${escapeHtml(detail)} • Entered: ${escapeHtml(entryTime)}</div>
-        </div>
-        <span class="visitor-status status-entered">Inside</span>
-        <div class="member-actions">
-            <button class="btn-exit">
-                Mark Exit
-            </button>
-        </div>
-    `;
-    
-    list.prepend(newItem);
-    lucide.createIcons({ nodes: [newItem.querySelector('i')] });
-    
-    item.remove();
-    showToast(`${name} marked as Checked-In!`, 'success');
-}
 // --- (End of Replaced Section) ---
 
 
@@ -662,7 +505,7 @@ function initShiftReportPage() {
             const shiftType = document.getElementById('shift-type')?.value || '';
             const incidents = document.getElementById('shift-incidents')?.value || document.getElementById('gate-status-notes')?.value || '';
             const notes = document.getElementById('shift-notes')?.value || '';
-            const serviceProviders = document.getElementById('service-providers-count')?.value || document.getElementById('maintenance-visitors')?.textContent || 0;
+            const serviceProviders = document.getElementById('service-providers-count')?.value || 0;
             
             const today = new Date().toISOString().split('T')[0];
             
@@ -713,7 +556,7 @@ function initResidentsPage() {
             residentCards.forEach(card => {
                 const searchTerm = (card.dataset.searchTerm || '').toLowerCase();
                 if (searchTerm.includes(query)) {
-                    card.style.display = 'block';
+                    card.style.display = '';
                     foundOne = true;
                 } else {
                     card.style.display = 'none';
@@ -726,168 +569,20 @@ function initResidentsPage() {
         });
     }
     
-    // Event delegation for status toggles
-    const list = document.getElementById('resident-directory-list');
-    if(list) {
-        list.addEventListener('click', function(e) {
-            const toggle = e.target.closest('.status-toggle');
-            if (toggle) {
-                toggleStatus(toggle);
-            }
-        });
-    }
+
 }
 
-function toggleStatus(button) {
-    // Find the name of the member/vehicle
-    const memberNameEl = button.previousElementSibling;
-    if (!memberNameEl) return;
-    const memberName = memberNameEl.innerText;
-    
-    let newStatus, newIcon;
 
-    if (button.classList.contains('status-in')) {
-        // Mark as OUT
-        button.classList.remove('status-in');
-        button.classList.add('status-out');
-        newStatus = "OUT";
-        newIcon = 'arrow-right';
-    } else {
-        // Mark as IN
-        button.classList.remove('status-out');
-        button.classList.add('status-in');
-        newStatus = "IN";
-        newIcon = 'check';
-    }
-    
-    // Update button text/icon
-    button.innerHTML = `<i data-lucide="${newIcon}"></i> ${newStatus}`;
-    lucide.createIcons({ nodes: [button.querySelector('i')] });
-    
-    showToast(`${memberName} marked as ${newStatus}`, 'success');
-}
 
 
 // --- Profile Edit Logic ---
 function initProfileEdit() {
-    const profileView = document.getElementById('my-profile-view');
-    if (!profileView) return;
-
-    // Handle list items
-    const editItems = profileView.querySelectorAll('.profile-detail-item[data-field-name]');
-    editItems.forEach(item => {
-        const editButton = item.querySelector('.btn-edit-toggle');
-        const saveButton = item.querySelector('.btn-save');
-        const cancelButton = item.querySelector('.btn-cancel');
-        const valueSpan = item.querySelector('.profile-detail-value');
-        const editInput = item.querySelector('.profile-edit-input');
-        const fieldName = item.dataset.fieldName;
-
-        if (!editButton) return; // Skip non-editable items
-
-        editButton.addEventListener('click', () => {
-            editItems.forEach(i => i.classList.remove('is-editing'));
-            editInput.value = valueSpan.dataset.originalValue;
-            
-            // Handle select elements
-            if (editInput.tagName === 'SELECT') {
-                editInput.value = valueSpan.dataset.originalValue;
-            }
-
-            item.classList.add('is-editing');
-        });
-
-        cancelButton.addEventListener('click', () => {
-            item.classList.remove('is-editing');
-        });
-
-        saveButton.addEventListener('click', () => {
-            const newValue = editInput.value;
-            console.log(`Saving ${fieldName}: ${newValue}`);
-            showToast(`${fieldName} updated successfully!`, 'success');
-            
-            // For <select>, update text to match new value
-            if (editInput.tagName === 'SELECT') {
-                 valueSpan.textContent = editInput.options[editInput.selectedIndex].text;
-            } else {
-                valueSpan.textContent = newValue;
-            }
-            valueSpan.dataset.originalValue = newValue;
-            item.classList.remove('is-editing');
-        });
-    });
-    
-    // Handle BIO Section
-    const bioContainer = profileView.querySelector('.profile-bio-container');
-    if (bioContainer) {
-        const editButton = bioContainer.querySelector('.btn-edit-toggle');
-        const saveButton = bioContainer.querySelector('.btn-save');
-        const cancelButton = bioContainer.querySelector('.btn-cancel');
-        const valuePara = bioContainer.querySelector('.profile-detail-value');
-        const editInput = bioContainer.querySelector('.profile-edit-input');
-
-        editButton.addEventListener('click', () => {
-            editInput.value = valuePara.dataset.originalValue;
-            bioContainer.classList.add('is-editing');
-        });
-        cancelButton.addEventListener('click', () => {
-            bioContainer.classList.remove('is-editing');
-        });
-        saveButton.addEventListener('click', () => {
-            const newValue = editInput.value;
-            showToast('Bio updated successfully!', 'success');
-            valuePara.textContent = newValue;
-            valuePara.dataset.originalValue = newValue;
-            bioContainer.classList.remove('is-editing');
-        });
-    }
+    window.installUrvoicProfileEdit();
 }
 
 
 // --- Modal Logic ---
-const qrModal = document.getElementById('qr-scan-modal'); // New
 
-function openQrModal() {
-    if (!qrModal) return;
-    qrModal.classList.add('active');
-    // In a real app, you would initialize the camera here and parse QR data
-    setTimeout(() => {
-        qrModal.classList.remove('active');
-        showToast('QR Scanner ready - scan visitor QR code', 'success');
-        showVisitorLogPage();
-    }, 2500);
-}
-
-function initQrModal() {
-    if (qrModal) {
-        document.getElementById('cancel-qr-btn').addEventListener('click', () => {
-            qrModal.classList.remove('active');
-        });
-    }
-}
-
-function scanQRCode() {
-    if (!qrModal) return;
-    qrModal.classList.add('active');
-    setTimeout(() => {
-        qrModal.classList.remove('active');
-        showToast('QR Scanner ready - scan visitor QR code', 'success');
-        showVisitorLogPage();
-    }, 2500);
-}
-
-
-// --- Data for Info Pages (Footer Links) ---
-const pageData = {
-    about: { title: "About Us", subtitle: "Building better communities together", content: `<p>Urvoic is dedicated to connecting neighbors...</p><div class...</div>` },
-    contact: { title: "Contact Us", subtitle: "We'd love to hear from you", content: `<p>Have questions or need support? Reach out to us!</p><strong>Email:</strong> support@urvoic.com<br><strong>Phone:</strong> +91 123 456 7890` },
-    help: { title: "Help Center", subtitle: "Frequently Asked Questions", content: `<p>How do I manage visitors? ...</p>` },
-    privacy: { title: "Privacy Policy", subtitle: "Last updated: Nov 2025", content: `<p>Your privacy is important to us...</p>` },
-    terms: { title: "Terms & Conditions", subtitle: "Rules for using Urvoic", content: `<p>By accessing Urvoic, you agree...</p>` },
-    guidelines: { title: "Community Guidelines", subtitle: "Keeping our community safe", content: `<p>To ensure a positive experience...</p>` }
-};
-
-// --- Search Functions ---
 function focusSearch() {
     showGuardDashboardPage();
     const searchInput = document.getElementById('heroSearchInput');
@@ -903,8 +598,6 @@ function handleSearch() {
         showVisitorLogPage();
     } else if (query.includes('gate')) {
         showGateStatusPage();
-    } else if (query.includes('maintenance') || query.includes('maint')) {
-        showMaintVisitorsPage();
     } else if (query.includes('shift') || query.includes('report')) {
         showShiftReportPage();
     } else if (query.includes('resident')) {
@@ -920,7 +613,6 @@ const allViews = document.querySelectorAll('.view-section');
 const guardDashboardView = document.getElementById('guard-dashboard-view');
 const visitorLogView = document.getElementById('visitor-log-view');
 const gateStatusView = document.getElementById('gate-status-view');
-const maintVisitorsView = document.getElementById('maint-visitors-view');
 const shiftReportView = document.getElementById('shift-report-view');
 const residentsView = document.getElementById('residents-view');
 const myProfileView = document.getElementById('my-profile-view');
@@ -932,7 +624,7 @@ function hideAllViews() {
 
 function showGuardDashboardPage() {
     navigateToView('guard-dashboard-view');
-    loadGuardActivityLogs();
+
 }
 
 function showVisitorLogPage() { 
@@ -942,14 +634,12 @@ function showVisitorLogPage() {
 
 function showGateStatusPage() { 
     navigateToView('gate-status-view');
-    loadVisitorsInside();
+    loadExpectedVisitors();
+
     loadGates();
 }
 
-function showMaintVisitorsPage() { 
-    navigateToView('maint-visitors-view');
-    loadExpectedVisitors();
-}
+
 
 function showShiftReportPage() { 
     navigateToView('shift-report-view');
@@ -974,7 +664,6 @@ function loadShiftReportStats() {
                 document.getElementById('total-visitors-entered').textContent = entered;
                 document.getElementById('total-visitors-left').textContent = exited;
                 document.getElementById('visitors-inside').textContent = inside;
-                document.getElementById('maintenance-visitors').textContent = maintenance;
                 document.getElementById('delivery-visitors').textContent = delivery;
             }
         })
@@ -991,24 +680,7 @@ function showMyProfilePage() {
     loadMyProfileData();
 }
 
-function loadGuardActivityLogs() {
-    fetch('/api/activity-logs?limit=10')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success && data.activities) {
-                const container = document.querySelector('.activity-list');
-                if (container && data.activities.length > 0) {
-                    container.innerHTML = data.activities.map(act => {
-                        const timeAgo = getTimeAgo(new Date(act.created_at));
-                        return `<li class="activity-item"><span class="activity-action">${escapeHtml(act.action)}</span> ${escapeHtml(act.description)} <span class="activity-time">${escapeHtml(timeAgo)}</span></li>`;
-                    }).join('');
-                } else if (container) {
-                    container.innerHTML = '<li style="text-align:center;color:#999;padding:20px;">No recent activity</li>';
-                }
-            }
-        })
-        .catch(err => console.log('Error loading activity logs'));
-}
+
 
 function loadGuardVisitorLog() {
     fetch('/api/visitor-log')
@@ -1032,8 +704,8 @@ function displayGuardVisitorLog(visitors) {
     
     container.innerHTML = visitors.map(v => {
         const date = v.entry_time ? new Date(v.entry_time) : null;
-        const timeStr = date ? date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : 'Pending';
-        const statusClass = v.entry_time && !v.exit_time ? 'status-inside' : 'status-exited';
+        const timeStr = date ? date.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) : 'Pending';
+        const state = v.entry_time ? 'Checked in' : 'Awaiting entry';
         const vName = v.visitor_name || 'Visitor';
         
         return `
@@ -1047,75 +719,18 @@ function displayGuardVisitorLog(visitors) {
                 </div>
                 <div class="visitor-time">
                     <span class="entry-time">${escapeHtml(timeStr)}</span>
-                    <span class="visitor-status ${statusClass}">${v.exit_time ? 'Exited' : 'Inside'}</span>
+                    <span class="visitor-status ${v.entry_time ? 'status-inside' : ''}">${state}</span>
                 </div>
-                ${!v.exit_time ? `<button class="btn-exit" onclick="markVisitorExit(${Number(v.id)})">Mark Exit</button>` : ''}
             </div>
         `;
     }).join('');
 }
 
-function markVisitorExit(visitorId) {
-    fetch('/api/visitors/mark-exit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ visitor_id: visitorId })
-    })
-    .then(res => res.json())
-    .then(data => {
-        if (data.success) {
-            showToast('Exit recorded successfully', 'success');
-            loadGuardVisitorLog();
-            loadVisitorsInside();
-        } else {
-            showToast(data.message || 'Failed to record exit', 'error');
-        }
-    })
-    .catch(err => showToast('Error recording exit', 'error'));
-}
 
-function loadVisitorsInside() {
-    fetch('/api/visitors/inside')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                const insideList = data.visitors_inside || data.visitors || [];
-                const countEl = document.getElementById('visitors-inside-count');
-                if (countEl) countEl.textContent = insideList.length;
-                displayVisitorsInside(insideList);
-            }
-        })
-        .catch(err => console.log('Error loading visitors inside'));
-}
 
-function displayVisitorsInside(visitors) {
-    const container = document.getElementById('visitors-inside-list');
-    if (!container) return;
-    
-    if (visitors.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No visitors currently inside</p>';
-        return;
-    }
-    
-    container.innerHTML = visitors.map(v => {
-        const entryTime = v.entry_time ? new Date(v.entry_time) : null;
-        const timeStr = entryTime ? entryTime.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '';
-        const vName = v.visitor_name || 'Visitor';
-        
-        return `
-            <div class="visitor-inside-card" data-id="${Number(v.id)}">
-                <div class="visitor-info">
-                    <div class="visitor-avatar">${escapeHtml(vName.charAt(0).toUpperCase())}</div>
-                    <div>
-                        <div class="visitor-name">${escapeHtml(vName)}</div>
-                        <div class="visitor-detail">Flat ${escapeHtml(v.flat_number)} | Entry: ${escapeHtml(timeStr)}</div>
-                    </div>
-                </div>
-                <button class="btn-exit" onclick="markVisitorExit(${Number(v.id)})">Mark Exit</button>
-            </div>
-        `;
-    }).join('');
-}
+
+
+
 
 function loadGates() {
     fetch('/api/gates')
@@ -1161,7 +776,7 @@ function displayGates(gates) {
             </li>
         `;
     }).join('');
-    lucide.createIcons();
+    window.lucide?.createIcons();
 }
 
 function toggleGateStatus(gateId, newStatus) {
@@ -1190,7 +805,7 @@ function loadExpectedVisitors() {
                 displayExpectedVisitors(data.visitors || []);
             }
         })
-        .catch(err => console.log('Error loading expected visitors'));
+        .catch(() => { document.getElementById('expected-visitors-list').textContent = 'Expected visitors could not load.'; });
 }
 
 function displayExpectedVisitors(visitors) {
@@ -1210,10 +825,11 @@ function displayExpectedVisitors(visitors) {
                 <div class="visitor-avatar">${escapeHtml(vName.charAt(0).toUpperCase())}</div>
                 <div>
                     <div class="visitor-name">${escapeHtml(vName)}</div>
-                    <div class="visitor-detail">Flat ${escapeHtml(v.flat_number)} | ${escapeHtml(v.purpose || 'Visit')}</div>
+                    <div class="visitor-detail">Flat ${escapeHtml(v.flat_number)} · ${escapeHtml(v.purpose || 'Visit')}</div>
+                    <div class="visitor-detail">${v.is_pre_approved ? 'Resident pre-approved' : 'Permission received'}${v.expected_time ? ' · ' + escapeHtml(v.expected_time) + ' IST' : ''}</div>
                 </div>
             </div>
-            <button class="btn-entry" onclick="markVisitorEntry(${Number(v.id)})">Allow Entry</button>
+            <button class="btn-entry" onclick="markVisitorEntry(${Number(v.id)})">Record arrival</button>
         </div>
     `;}).join('');
 }
@@ -1229,7 +845,7 @@ function markVisitorEntry(visitorId) {
         if (data.success) {
             showToast('Entry recorded successfully', 'success');
             loadExpectedVisitors();
-            loadVisitorsInside();
+
             loadGuardVisitorLog();
         } else {
             showToast(data.message || 'Failed to record entry', 'error');
@@ -1261,7 +877,7 @@ function displayShiftHistory(shifts) {
     container.innerHTML = shifts.map(s => {
         const date = new Date(s.timestamp);
         const dateStr = date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-        const timeStr = date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+        const timeStr = date.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
         
         return `
             <div class="shift-card">
@@ -1298,127 +914,28 @@ function loadResidentsForGuard() {
 function displayResidentsForGuard(residents) {
     const container = document.getElementById('resident-directory-list');
     if (!container) return;
-    
-    if (residents.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No residents found</p>';
+    if (!residents.length) {
+        container.textContent = 'No residents found.';
         return;
     }
-    
-    container.innerHTML = residents.map(r => {
-        const familyCount = r.family_members ? r.family_members.length : 0;
-        const vehicleCount = r.vehicles ? r.vehicles.length : 0;
-        const searchTerm = escapeHtml(`${r.full_name || ''} ${r.flat_number || ''} ${r.phone || ''}`);
-        const inOutStatus = r.in_out_status || 'out';
-        const isIn = inOutStatus === 'in';
-        const rName = r.full_name || 'Resident';
-        
-        let familyHtml = '';
-        if (r.family_members && r.family_members.length > 0) {
-            familyHtml = `
-                <div class="family-members-section" style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #eee;">
-                    <strong style="font-size: 12px; color: #666;">Family Members:</strong>
-                    <ul style="margin: 4px 0 0 0; padding-left: 16px; font-size: 12px; color: #555;">
-                        ${r.family_members.map(fm => `<li>${escapeHtml(fm.name)} (${escapeHtml(fm.relationship)}${fm.phone ? ' - ' + escapeHtml(fm.phone) : ''})</li>`).join('')}
-                    </ul>
-                </div>
-            `;
-        }
-        
-        let vehicleHtml = '';
-        if (r.vehicles && r.vehicles.length > 0) {
-            vehicleHtml = `
-                <div class="vehicles-section" style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #eee;">
-                    <strong style="font-size: 12px; color: #666;">Vehicles:</strong>
-                    <ul style="margin: 4px 0 0 0; padding-left: 16px; font-size: 12px; color: #555;">
-                        ${r.vehicles.map(v => `<li>${escapeHtml(v.vehicle_type)}: ${escapeHtml(v.vehicle_number)}${v.vehicle_model ? ' (' + escapeHtml(v.vehicle_model) + ')' : ''}${v.vehicle_color ? ' - ' + escapeHtml(v.vehicle_color) : ''}</li>`).join('')}
-                    </ul>
-                </div>
-            `;
-        }
-        
-        return `
-            <div class="resident-card page-card" data-search-term="${searchTerm}" data-resident-id="${Number(r.id)}" style="margin-bottom: 16px; padding: 16px;">
-                <div class="resident-info" style="display: flex; align-items: flex-start; gap: 12px;">
-                    <div class="profile-pic-placeholder-sm" style="background-color: var(--blue-bg); color: var(--blue); flex-shrink: 0;">
-                        ${escapeHtml(rName.charAt(0).toUpperCase())}
-                    </div>
-                    <div style="flex: 1;">
-                        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                            <div class="resident-name" style="font-weight: 600; font-size: 16px;">${escapeHtml(rName)}</div>
-                            <span class="resident-status-badge" style="background: ${isIn ? '#4caf50' : '#9e9e9e'}; color: white; padding: 2px 10px; border-radius: 12px; font-size: 11px; font-weight: 600;">
-                                ${isIn ? 'IN' : 'OUT'}
-                            </span>
-                        </div>
-                        <div class="resident-detail" style="color: #666; font-size: 14px; margin-top: 4px;">
-                            <strong>Flat:</strong> ${escapeHtml(r.flat_number || 'N/A')} | <strong>Phone:</strong> ${escapeHtml(r.phone || 'N/A')}
-                        </div>
-                        <div style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-                            <button onclick="updateResidentStatus(${Number(r.id)}, 'in', this)" class="resident-in-btn" style="background: ${isIn ? '#4caf50' : '#e8f5e9'}; color: ${isIn ? 'white' : '#4caf50'}; border: 1px solid #4caf50; padding: 6px 16px; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer;">
-                                <i data-lucide="log-in" style="width: 14px; height: 14px; vertical-align: middle; margin-right: 4px;"></i>IN
-                            </button>
-                            <button onclick="updateResidentStatus(${Number(r.id)}, 'out', this)" class="resident-out-btn" style="background: ${!isIn ? '#9e9e9e' : '#f5f5f5'}; color: ${!isIn ? 'white' : '#666'}; border: 1px solid #9e9e9e; padding: 6px 16px; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer;">
-                                <i data-lucide="log-out" style="width: 14px; height: 14px; vertical-align: middle; margin-right: 4px;"></i>OUT
-                            </button>
-                        </div>
-                        <div style="margin-top: 8px; font-size: 12px; color: #666;">
-                            <span style="background: #e8f5e9; padding: 2px 8px; border-radius: 12px; margin-right: 8px;">
-                                <i data-lucide="users" style="width: 12px; height: 12px; vertical-align: middle;"></i> ${familyCount} family
-                            </span>
-                            <span style="background: #e3f2fd; padding: 2px 8px; border-radius: 12px;">
-                                <i data-lucide="car" style="width: 12px; height: 12px; vertical-align: middle;"></i> ${vehicleCount} vehicles
-                            </span>
-                        </div>
-                        ${familyHtml}
-                        ${vehicleHtml}
-                    </div>
-                </div>
-            </div>
-        `;
-    }).join('');
-    
-    lucide.createIcons();
+    container.replaceChildren(...residents.map(resident => {
+        const card = document.createElement('article');
+        card.className = 'guard-contact-card';
+        const name = document.createElement('strong');
+        name.textContent = resident.full_name;
+        const flat = document.createElement('p');
+        flat.textContent = 'Flat ' + (resident.flat_number || '—');
+        const phone = document.createElement(resident.phone ? 'a' : 'span');
+        phone.textContent = resident.phone || 'No phone number';
+        if (resident.phone) phone.href = 'tel:' + resident.phone.replace(/[^0-9+]/g, '');
+        card.dataset.searchTerm = [resident.full_name, resident.flat_number, resident.phone].join(' ').toLowerCase();
+        card.classList.add('resident-card', 'member-list-item');
+        card.append(name, flat, phone);
+        return card;
+    }));
 }
 
-function updateResidentStatus(residentId, status, buttonEl) {
-    fetch(`/api/guard/resident/${residentId}/status`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: status })
-    })
-    .then(res => res.json())
-    .then(data => {
-        if (data.success) {
-            const card = buttonEl.closest('.resident-card');
-            const badge = card.querySelector('.resident-status-badge');
-            const inBtn = card.querySelector('.resident-in-btn');
-            const outBtn = card.querySelector('.resident-out-btn');
-            
-            if (status === 'in') {
-                badge.style.background = '#4caf50';
-                badge.textContent = 'IN';
-                inBtn.style.background = '#4caf50';
-                inBtn.style.color = 'white';
-                outBtn.style.background = '#f5f5f5';
-                outBtn.style.color = '#666';
-            } else {
-                badge.style.background = '#9e9e9e';
-                badge.textContent = 'OUT';
-                inBtn.style.background = '#e8f5e9';
-                inBtn.style.color = '#4caf50';
-                outBtn.style.background = '#9e9e9e';
-                outBtn.style.color = 'white';
-            }
-            
-            showToast(`Resident marked as ${status.toUpperCase()}`, 'success');
-        } else {
-            showToast(data.message || 'Failed to update status', 'error');
-        }
-    })
-    .catch(err => {
-        console.error('Error updating resident status:', err);
-        showToast('Failed to update status', 'error');
-    });
-}
+
 
 function navigateToInfo(pageKey) {
     hideAllViews();
@@ -1429,12 +946,17 @@ function navigateToInfo(pageKey) {
         document.getElementById('pageContent').innerHTML = data.content;
         infoView.classList.add('active-view');
         // This is important for the FAQ icons
-        lucide.createIcons();
+        window.lucide?.createIcons();
         window.scrollTo(0, 0);
     }
 }
 // --- REAL-TIME UPDATES ---
 const socket = io();
+socket.on('expected_visitor_added', () => loadExpectedVisitors());
+socket.on('gate_status_changed', () => {
+    if (document.getElementById('gate-status-view').classList.contains('active-view')) loadGates();
+    window.dispatchEvent(new Event('urvoic:notifications'));
+});
 
 // Guard listens for Resident's Approval
 socket.on('visitor_permission_update', function(data) {
@@ -1458,3 +980,8 @@ socket.on('visitor_permission_update', function(data) {
         }
     }
 });
+
+function showGuardAnnouncements() {
+    navigateToView('announcement-view');
+    window.urvoicAnnouncements.open();
+}

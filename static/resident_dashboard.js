@@ -50,6 +50,11 @@ function showLogoutConfirmation() {
 }
 
 function navigateToView(viewId, addToHistory = true) {
+    if (viewId !== 'individual-chat-view' && currentChatGroupId) {
+        clearInterval(chatRefreshInterval);
+        residentSocket?.emit('leave_chat_group', {group_id: currentChatGroupId});
+        currentChatGroupId = null;
+    }
     const allViews = document.querySelectorAll('.view-section');
     allViews.forEach(view => view.classList.remove('active-view'));
     
@@ -60,11 +65,15 @@ function navigateToView(viewId, addToHistory = true) {
         
         if (addToHistory && viewId !== navigationHistory[navigationHistory.length - 1]) {
             navigationHistory.push(viewId);
-            window.history.pushState({ view: viewId }, '', window.location.pathname);
+            try {
+                window.history.pushState({ view: viewId }, '', window.location.pathname);
+            } catch (error) {
+                console.debug('History update unavailable.', error.name);
+            }
         }
         
         window.scrollTo(0, 0);
-        lucide.createIcons();
+        window.lucide?.createIcons();
     }
 }
 
@@ -77,7 +86,7 @@ function loadActivityLogs() {
                 if (list && data.activities.length > 0) {
                     list.innerHTML = data.activities.slice(0, 5).map(act => {
                         const statusClass = getStatusClass(act.action || '');
-                        return `<li><span class="activity-item-status ${statusClass}">${escapeHtml(act.action)}</span> ${escapeHtml(act.description)}</li>`;
+                        return `<li><span class="activity-item-status ${statusClass}">${escapeHtml(act.action)}</span> ${escapeHtml(act.description)}<time class="activity-timestamp">${escapeHtml(window.urvoicTimestamp(act.created_at))}</time></li>`;
                     }).join('');
                 } else if (list) {
                     list.innerHTML = '<li style="text-align:center;color:#999;padding:20px;">No recent activity</li>';
@@ -100,44 +109,6 @@ function getTimeAgo(date) {
     if (seconds < 3600) return Math.floor(seconds / 60) + ' min ago';
     if (seconds < 86400) return Math.floor(seconds / 3600) + ' hours ago';
     return Math.floor(seconds / 86400) + ' days ago';
-}
-
-let dueSamounts = [];
-
-function handlePayment() {
-    showToast('Payment processed successfully!', 'success');
-}
-
-function addServiceProviderReminder(providerName, amount) {
-    dueSamounts.push({ provider: providerName, amount: amount, date: 'Just now' });
-    updateDuesList();
-}
-
-function updateDuesList() {
-    const list = document.getElementById('pending-dues-list');
-    if (dueSamounts.length === 0) {
-        list.innerHTML = '<p style="text-align:center; color:var(--muted); padding:20px;">No pending dues at this time.</p>';
-        return;
-    }
-    list.innerHTML = dueSamounts.map((due, idx) => `
-        <div class="history-item" style="margin-bottom:12px;">
-            <div class="history-icon service"><i data-lucide="alert-circle"></i></div>
-            <div class="history-info">
-                <div class="history-title">Service from ${escapeHtml(due.provider)}</div>
-                <div class="history-date">${escapeHtml(due.date)}</div>
-            </div>
-            <div class="history-details">
-                <div class="history-amount">₹${escapeHtml(due.amount)}</div>
-                <button class="btn-download" onclick="handlePaymentForDue(${Number(idx)})"><i data-lucide="check"></i> Pay</button>
-            </div>
-        </div>
-    `).join('');
-}
-
-function handlePaymentForDue(idx) {
-    showToast('Payment for ' + dueSamounts[idx].provider + ' processed!', 'success');
-    dueSamounts.splice(idx, 1);
-    updateDuesList();
 }
 
 function initRatingStars() {
@@ -229,7 +200,7 @@ function loadMyProfileData() {
                 const emailEl = document.querySelector('#my-profile-view .profile-detail-item[data-field-name="Email"] .profile-detail-value');
                 if (emailEl) emailEl.textContent = user.email || 'N/A';
                 
-                const phoneEl = document.querySelector('#my-profile-view .profile-detail-item[data-field-name="Phone"] .profile-detail-value');
+                const phoneEl = document.querySelector('#my-profile-view .profile-detail-item[data-field-name="Phone No."] .profile-detail-value');
                 if (phoneEl) phoneEl.textContent = user.phone || 'N/A';
                 
                 const roleEl = document.querySelector('#my-profile-view .profile-detail-item[data-field-name="Role"] .profile-detail-value');
@@ -262,6 +233,13 @@ function loadMyProfileData() {
                     placeholder.textContent = user.full_name.charAt(0).toUpperCase();
                 }
                 
+                const editable = { 'Name': user.full_name, 'Phone No.': user.phone, 'Gender': user.gender, 'Bio': user.bio };
+                for (const [field, value] of Object.entries(editable)) {
+                    const element = document.querySelector('#my-profile-view [data-field-name="' + field + '"] .profile-detail-value');
+                    if (!element) continue;
+                    element.textContent = value || 'Not set';
+                    element.dataset.originalValue = value || '';
+                }
                 loadFamilyMembers();
                 loadVehicles();
             }
@@ -504,9 +482,9 @@ function showMaintenancePage() {
 }
 
 function showReviewPage() {
-    navigateToView('review-view');
     loadBusinessesForReview();
     loadPublicReviews();
+    navigateToView('review-view');
 }
 
 function showVisitorLogPage() { 
@@ -579,6 +557,7 @@ function displayResidentRequests(requests) {
                     </div>
                 </div>
                 <p class="request-desc">${escapeHtml(r.description)}</p>
+                            ${renderContentPhoto(r.photo_url)}
                 <div class="request-footer">
                     <span class="request-date">${escapeHtml(dateStr)}</span>
                     ${r.assigned_business_name ? `<span class="assigned-to">Assigned: ${escapeHtml(r.assigned_business_name)}</span>` : ''}
@@ -587,7 +566,7 @@ function displayResidentRequests(requests) {
         `;
     }).join('');
     
-    lucide.createIcons();
+    window.lucide?.createIcons();
 }
 
 function deleteMaintenanceRequest(requestId, requestTitle) {
@@ -620,10 +599,56 @@ function loadResidentVisitors() {
                 displayResidentVisitors(data.visitors || []);
             }
         })
-        .catch(err => console.log('Error loading visitors'));
+        .catch(() => {
+            document.getElementById('pending-requests-list').textContent = 'Could not load visitor requests. Reopen to retry.';
+            document.getElementById('visitor-history-grid').textContent = 'Visitor history unavailable.';
+        });
+}
+
+function renderResidentVisitorRequests(visitors) {
+    const container = document.getElementById('pending-requests-list');
+    if (!container) return;
+    const pending = visitors.filter(visitor => !visitor.is_pre_approved && visitor.permission_status === 'pending');
+    if (!pending.length) {
+        container.textContent = 'No pending arrivals.';
+        return;
+    }
+    container.replaceChildren(...pending.map(visitor => {
+        const entry = document.createElement('article');
+        entry.className = 'visitor-card';
+        const title = document.createElement('strong');
+        title.textContent = (visitor.visitor_name || 'Visitor') + ' · ' + (visitor.purpose || 'Arrival');
+        entry.append(title);
+        for (const [action, label] of [['allow', 'Allow entry'], ['deny', 'Decline']]) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = action === 'allow' ? 'btn-primary' : 'btn-secondary';
+            button.textContent = label;
+            button.addEventListener('click', async () => {
+                const buttons = [...entry.querySelectorAll('button')];
+                buttons.forEach(item => { item.disabled = true; });
+                try {
+                    const response = await fetch('/api/visitor-log/' + visitor.id + '/permission', {
+                        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action})
+                    });
+                    const result = await response.json();
+                    if (!response.ok) throw new Error(result.message);
+                    showToast(result.message, 'success');
+                    loadResidentVisitors();
+                } catch (error) {
+                    showToast(error.message || 'Could not update the arrival.', 'error');
+                    buttons.forEach(item => { item.disabled = false; });
+                }
+            });
+            entry.append(button);
+        }
+        return entry;
+    }));
 }
 
 function displayResidentVisitors(visitors) {
+    renderResidentVisitorRequests(visitors);
+    visitors = visitors.filter(visitor => visitor.permission_status !== 'pending' || visitor.is_pre_approved);
     const container = document.getElementById('visitor-history-grid') || document.getElementById('resident-visitors-list');
     if (!container) return;
     
@@ -634,7 +659,7 @@ function displayResidentVisitors(visitors) {
     
     container.innerHTML = visitors.map(v => {
         const date = v.entry_time ? new Date(v.entry_time) : null;
-        const dateStr = date ? date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : (v.expected_date ? `${v.expected_date} ${v.expected_time || ''}`.trim() : 'Scheduled');
+        const dateStr = date ? window.urvoicTimestamp(v.entry_time) : (v.expected_date ? `${v.expected_date} ${v.expected_time || ''}`.trim() : 'Awaiting check-in');
         const statusClass = v.permission_status === 'approved' || v.permission_status === 'allowed' ? 'status-approved' : (v.permission_status === 'pending' ? 'status-pending' : 'status-denied');
         const name = v.visitor_name || 'Visitor';
         
@@ -653,102 +678,75 @@ function displayResidentVisitors(visitors) {
     }).join('');
 }
 
-function loadResidentPayments() {
-    fetch('/api/payments')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                displayResidentPayments(data.payments || []);
+async function loadResidentPayments() {
+    const pending = document.getElementById('pending-dues-list');
+    const history = document.getElementById('payment-history-list');
+    if (!pending || !history) return;
+    const currency = new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR'});
+    try {
+        const response = await fetch('/api/payments');
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message);
+        for (const [container, items, empty] of [
+            [pending, result.payments.filter(item => item.status === 'pending'), 'No pending society dues.'],
+            [history, result.payments.filter(item => item.status !== 'pending'), 'No completed payments yet.']
+        ]) {
+            const cards = items.map(item => {
+                const card = document.createElement('article');
+                card.className = 'payment-card';
+                const info = document.createElement('div');
+                info.className = 'payment-info';
+                const title = document.createElement('h4');
+                title.textContent = item.description || 'Society bill';
+                const detail = document.createElement('p');
+                const date = item.paid_date ? 'Paid ' + window.urvoicTimestamp(item.paid_date) :
+                    (item.due_date ? 'Due ' + item.due_date : '');
+                detail.textContent = ['Bill #' + item.id, item.payee_name, date].filter(Boolean).join(' · ');
+                info.append(title, detail);
+                const amount = document.createElement('strong');
+                amount.textContent = currency.format(item.amount);
+                card.append(info, amount);
+                if (item.photo_url) {
+                    const photo = document.createElement('a');
+                    photo.href = item.photo_url;
+                    photo.target = '_blank';
+                    photo.rel = 'noopener';
+                    photo.textContent = 'View attachment';
+                    card.append(photo);
+                }
+                if (item.online_available) {
+                    const pay = document.createElement('button');
+                    pay.type = 'button';
+                    pay.className = 'btn-pay';
+                    pay.textContent = 'Pay now';
+                    pay.addEventListener('click', () => payNow(item.id));
+                    card.append(pay);
+                }
+                return card;
+            });
+            if (!cards.length) {
+                const notice = document.createElement('p');
+                notice.textContent = empty;
+                cards.push(notice);
             }
-        })
-        .catch(err => console.log('Error loading payments'));
-}
-
-function displayResidentPayments(payments) {
-    const container = document.getElementById('payment-history-list') || document.getElementById('resident-payments-list');
-    if (!container) return;
-    
-    if (payments.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No payment records</p>';
-        return;
+            container.replaceChildren(...cards);
+        }
+    } catch (error) {
+        pending.textContent = error.message || 'Could not load pending dues.';
+        history.textContent = 'Payment history is unavailable.';
     }
-    
-    container.innerHTML = payments.map(p => {
-        const statusClass = p.status === 'paid' ? 'status-paid' : 'status-pending';
-        const dueDate = p.due_date ? escapeHtml(p.due_date) : 'N/A';
-        
-        return `
-            <div class="payment-card ${p.status === 'pending' ? 'payment-pending' : ''}">
-                <div class="payment-info">
-                    <h4>${escapeHtml(p.description || 'Society Maintenance')}</h4>
-                    <p>Due: ${dueDate}</p>
-                </div>
-                <div class="payment-amount">
-                    <span class="amount">₹${escapeHtml(p.amount)}</span>
-                    <span class="status-badge ${statusClass}">${p.status === 'paid' ? 'Paid' : 'Pending'}</span>
-                </div>
-                ${p.status === 'pending' ? `
-                    <button class="btn-pay" onclick="payNow(${Number(p.id)})">Pay Now</button>
-                ` : ''}
-            </div>
-        `;
-    }).join('');
 }
 
-function payNow(paymentId) {
-    showToast('Redirecting to payment gateway...', 'success');
+async function payNow(paymentId) {
+    try {
+        await window.openUrvoicCheckout(paymentId, 'Society bill', loadResidentPayments);
+    } catch (error) {
+        showToast(error.message || 'Online payment unavailable.', 'error');
+    }
 }
 
 function loadResidentAnnouncements() {
-    fetch('/api/announcements')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                displayResidentAnnouncements(data.announcements || []);
-            }
-        })
-        .catch(err => console.log('Error loading announcements'));
-}
-
-function displayResidentAnnouncements(announcements) {
-    const container = document.querySelector('.announcement-feed');
-    if (!container) return;
-    
-    if (announcements.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No announcements yet</p>';
-        return;
-    }
-    
-    container.innerHTML = announcements.map(a => {
-        const date = new Date(a.created_at);
-        const dateStr = date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-        return `
-            <div class="announcement-card">
-                <div class="history-icon icon-info" style="background-color: var(--green-bg); color: var(--brand);">
-                    <i data-lucide="megaphone"></i>
-                </div>
-                <div class="announcement-content">
-                    <div class="announcement-title">${escapeHtml(a.title)}</div>
-                    <div class="announcement-date">${escapeHtml(dateStr)}</div>
-                    <div class="announcement-body">
-                        <p>${escapeHtml(a.content)}</p>
-                    </div>
-                </div>
-            </div>
-        `;
-    }).join('');
-    lucide.createIcons();
-}
-
-function loadBusinessesForReview() {
-    fetch('/api/businesses')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                displayBusinessesForReview(data.businesses || []);
-            }
-        })
-        .catch(err => console.log('Error loading businesses'));
+    window.urvoicAnnouncements.open();
 }
 
 function displayBusinessesForReview(businesses) {
@@ -786,7 +784,7 @@ function displayBusinessesForReview(businesses) {
             </div>
         </div>
     `;}).join('');
-    lucide.createIcons();
+    window.lucide?.createIcons();
 }
 
 function loadServiceProviders() {
@@ -835,7 +833,7 @@ function displayServiceProviders(providers) {
             </div>
         `;
     }).join('');
-    lucide.createIcons();
+    window.lucide?.createIcons();
 }
 
 function requestService(businessId, businessName) {
@@ -846,11 +844,12 @@ function loadResidentChatGroups() {
     fetch('/api/chat-groups/society')
         .then(res => res.json())
         .then(data => {
-            if (data.success) {
-                displayResidentChatGroups(data.groups || []);
-            }
+            if (!data.success) throw new Error(data.message);
+            displayResidentChatGroups(data.groups || []);
         })
-        .catch(err => console.log('Error loading chat groups'));
+         .catch(error => {
+            document.getElementById('chat-groups-list').textContent = error.message || 'Chat groups could not load. Reopen chat to try again.';
+        });
 }
 
 function displayResidentChatGroups(groups) {
@@ -876,10 +875,11 @@ function displayResidentChatGroups(groups) {
             </div>
         </div>
     `).join('');
-    lucide.createIcons();
+    window.lucide?.createIcons();
 }
 
 let currentChatGroupId = null;
+let residentSocket = null;
 let chatRefreshInterval = null;
 
 function openChat(groupName, groupId) {
@@ -887,6 +887,7 @@ function openChat(groupName, groupId) {
     navigateToView('individual-chat-view');
     document.getElementById('chatGroupName').innerText = groupName;
     loadChatMessages(groupId);
+    residentSocket?.emit('join_chat_group', {group_id: groupId});
     
     if (chatRefreshInterval) clearInterval(chatRefreshInterval);
     chatRefreshInterval = setInterval(() => loadChatMessages(groupId), 5000);
@@ -896,9 +897,7 @@ function loadChatMessages(groupId) {
     fetch(`/api/chat-groups/${groupId}/messages`)
         .then(res => res.json())
         .then(data => {
-            if (data.success) {
-                displayChatMessages(data.messages || []);
-            }
+            if (data.success && currentChatGroupId === groupId) displayChatMessages(data.messages || []);
         })
         .catch(err => console.log('Error loading messages'));
 }
@@ -912,14 +911,15 @@ function displayChatMessages(messages) {
         return;
     }
     
+    const shouldScroll = container.scrollHeight - container.scrollTop - container.clientHeight < 80;
     container.innerHTML = messages.map(m => {
-        const isOwn = m.sender_id === window.currentUserId;
+        const isOwn = m.is_mine ?? (m.sender_id === window.currentUserId);
         const time = new Date(m.created_at);
-        const timeStr = time.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+        const timeStr = time.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
         
         return `
             <div class="chat-message ${isOwn ? 'sent' : 'received'}">
-                ${!isOwn ? `<div class="message-sender">${escapeHtml(m.sender_name)}</div>` : ''}
+                ${!isOwn ? `<div class="message-sender"><img class="chat-person-avatar" src="${escapeHtml(m.avatar_url || "/static/urvoic-mark.png")}" alt="" onerror="this.onerror=null;this.src='/static/urvoic-mark.png'">${escapeHtml(m.sender_name)}</div>` : ''}
                 <div class="message-bubble">
                     <div class="message-text">${escapeHtml(m.message)}</div>
                     <span class="message-time">${escapeHtml(timeStr)}</span>
@@ -928,15 +928,16 @@ function displayChatMessages(messages) {
         `;
     }).join('');
     
-    container.scrollTop = container.scrollHeight;
+    if (shouldScroll) container.scrollTop = container.scrollHeight;
 }
 
 function sendChatMessage() {
     const input = document.getElementById('chatInput');
-    if (!input || !currentChatGroupId) return;
+    if (!input || input.dataset.sending || !currentChatGroupId) return;
     
     const content = input.value.trim();
     if (!content) return;
+    input.dataset.sending = 'true';
     
     fetch(`/api/chat-groups/${currentChatGroupId}/send`, {
         method: 'POST',
@@ -952,7 +953,8 @@ function sendChatMessage() {
             showToast(data.message || 'Failed to send message', 'error');
         }
     })
-    .catch(err => showToast('Error sending message', 'error'));
+    .catch(() => showToast('Error sending message', 'error'))
+    .finally(() => { delete input.dataset.sending; });
 }
 
 function initChatInput() {
@@ -1083,6 +1085,7 @@ function renderPrivateRequests() {
                         </div>
                         <div class="request-body">
                             <p>${escapeHtml(req.description)}</p>
+                            ${renderContentPhoto(req.photo_url)}
                         </div>
                         <div class="request-actions">
                             ${req.assigned_business_name ? `<span style="font-size:12px; color:var(--brand);">Assigned to: ${escapeHtml(req.assigned_business_name)}</span>` : '<span style="font-size:12px; color:var(--muted);">Not assigned</span>'}
@@ -1124,6 +1127,7 @@ function renderPublicRequests() {
                             <div class="request-body">
                                 <h4>${escapeHtml(req.title)}</h4>
                                 <p>${escapeHtml(req.description)}</p>
+                            ${renderContentPhoto(req.photo_url)}
                             </div>
                             <div class="request-actions">
                                 ${req.engaged ? '<span style="font-size:12px; color:var(--brand);">Engaged</span>' : ''}
@@ -1131,10 +1135,14 @@ function renderPublicRequests() {
                         </div>
                     `;
                 }).join('');
-                lucide.createIcons();
+                window.lucide?.createIcons();
             }
         })
         .catch(err => console.log('Error loading public requests'));
+}
+
+function renderContentPhoto(url) {
+    return url ? `<img class="content-photo" src="${escapeHtml(url)}" alt="Attached photo" loading="lazy">` : '';
 }
 
 function loadPublicReviews() {
@@ -1161,13 +1169,14 @@ function loadPublicReviews() {
                             <div class="review-header">
                                 <div class="profile-pic-placeholder-sm">R</div>
                                 <div>
-                                    <span class="review-user">Resident</span>
+                                    <span class="review-user">${escapeHtml(r.reviewer_name || "Resident")} · ${escapeHtml(r.target_name || "")}</span>
                                     <span class="review-date">${dateStr}</span>
                                 </div>
                             </div>
                             <div class="review-rating" style="color: var(--orange); font-size: 16px;">${stars}</div>
                             <div class="review-body">
                                 <p>${escapeHtml(r.review_text)}</p>
+                                ${renderContentPhoto(r.photo_url)}
                             </div>
                             ${r.business_comment ? `<div class="review-reply"><strong>Business Reply:</strong> ${escapeHtml(r.business_comment)}</div>` : ''}
                         </div>
@@ -1176,33 +1185,6 @@ function loadPublicReviews() {
             }
         })
         .catch(err => console.log('Error loading reviews'));
-}
-
-// --- QR Code Generation ---
-function initQRGenerator() {
-    const btn = document.getElementById('generate-qr-btn');
-    if (!btn) return;
-    
-    btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        const name = document.getElementById('visitor-name').value;
-        const type = document.getElementById('visitor-type').value;
-        const date = document.getElementById('visitor-date').value;
-        const time = document.getElementById('visitor-time').value;
-        
-        if (!name || !type || !date || !time) {
-            showToast('Fill all fields first', 'error');
-            return;
-        }
-        
-        const qrData = JSON.stringify({ name, type, date, time, flat: 'Your Flat', createdAt: new Date().toISOString() });
-        const container = document.getElementById('qr-code-container');
-        container.innerHTML = '';
-        
-        const qr = new QRCode(container, { text: qrData, width: 200, height: 200 });
-        document.getElementById('qr-code-display').style.display = 'block';
-        showToast('QR Code generated! Share with your visitor', 'success');
-    });
 }
 
 // --- Assignment Modal Logic ---
@@ -1325,192 +1307,63 @@ function handleSearch() {
 
 
 // --- Form Submission Logic ---
-function handleFormSubmit(event, successMsg) {
-    event.preventDefault(); 
-    const form = event.target;
-    const btn = form.querySelector('.form-submit-btn');
-    
-    if (!btn) return;
-    const originalText = btn.innerText;
-    btn.classList.add('loading');
-    btn.innerText = 'Loading...';
-    
-    // -- SPECIAL LOGIC: Save Maintenance Request --
-    const catInput = form.querySelector('#category'); 
-    if (catInput && document.getElementById('maintenanceScopeToggle')) {
-        const scopeBtn = document.querySelector('#maintenanceScopeToggle .toggle-btn.active');
-        const descInput = form.querySelector('#description');
-        const isPublic = scopeBtn.dataset.value === 'society';
-        
-        fetch('/api/maintenance-requests', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                title: catInput.options[catInput.selectedIndex].text,
-                description: descInput.value,
-                request_type: isPublic ? 'public' : 'private',
-                is_public: isPublic
-            })
-        })
-        .then(res => res.json())
-        .then(data => {
-            btn.classList.remove('loading');
-            btn.innerText = originalText;
-            if (data.success) {
-                showToast('Request Submitted!', 'success');
-                form.reset();
-                loadResidentMaintenanceRequests();
-                renderPublicRequests();
-                if (!isPublic) {
-                    renderPrivateRequests();
-                }
-            } else {
-                showToast(data.message || 'Failed to submit request', 'error');
-            }
-        })
-        .catch(err => {
-            btn.classList.remove('loading');
-            btn.innerText = originalText;
-            showToast('Error submitting request', 'error');
+async function handleFormSubmit(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector('button[type="submit"]');
+    if (!button || button.disabled) return;
+    button.disabled = true;
+    try {
+        const category = form.querySelector('#category');
+        const reviewCategory = form.querySelector('#review-category');
+        const scope = document.querySelector('#maintenanceScopeToggle .toggle-btn.active')?.dataset.value;
+        let target;
+        let body;
+        if (category && scope) {
+            const isPublic = scope === 'society';
+            target = '/api/maintenance-requests';
+            body = {title: category.selectedOptions[0]?.textContent.trim(), description: form.querySelector('#description').value.trim(),
+                request_type: isPublic ? 'public' : 'private', is_public: isPublic,
+                photo: await window.readUrvoicPhoto(form.querySelector('#upload')?.files[0])};
+        } else if (reviewCategory) {
+            const rating = Number(form.querySelector('#starRatingInput')?.value);
+            const recipient = Number(form.querySelector('#review-business-id')?.value);
+            if (!rating || !recipient) throw new Error('Choose a recipient and a star rating.');
+            target = '/api/reviews';
+            body = {rating, target_id: recipient, review_text: form.querySelector('#review-description').value,
+                photo: await window.readUrvoicPhoto(form.querySelector('#review-upload')?.files[0])};
+        } else {
+            throw new Error('This form is unavailable.');
+        }
+        const response = await fetch(target, {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
         });
-        return;
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message);
+        showToast(result.message, 'success');
+        form.reset();
+        if (reviewCategory) {
+            form.querySelectorAll('#reviewStarRating .selected').forEach(star => {
+                star.classList.remove('selected');
+                star.style.fill = '';
+                star.style.stroke = '';
+            });
+            loadBusinessesForReview();
+            loadPublicReviews();
+        } else {
+            loadResidentMaintenanceRequests();
+            renderPublicRequests();
+        }
+        loadActivityLogs();
+    } catch (error) {
+        showToast(error.message || 'Could not save. Try again.', 'error');
+    } finally {
+        button.disabled = false;
     }
-    
-    // -- SPECIAL LOGIC: Save Review --
-    const reviewCat = form.querySelector('#review-category');
-    if (reviewCat) {
-        const rating = parseInt(document.getElementById('starRatingInput')?.value) || 0;
-        const desc = form.querySelector('#review-description')?.value;
-        const category = reviewCat.value;
-        
-        if (rating < 1) {
-            btn.classList.remove('loading');
-            btn.innerText = originalText;
-            showToast('Please select a star rating', 'error');
-            return;
-        }
-        
-        const selectedBusiness = parseInt(document.getElementById('review-business-id')?.value, 10);
-        if (!selectedBusiness) {
-            btn.classList.remove('loading');
-            btn.innerText = originalText;
-            showToast('Please select a business to review', 'error');
-            return;
-        }
-        
-        fetch('/api/reviews', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                rating: rating,
-                review_text: desc,
-                category: category,
-                business_id: selectedBusiness
-            })
-        })
-        .then(res => res.json())
-        .then(data => {
-            btn.classList.remove('loading');
-            btn.innerText = originalText;
-            if (data.success) {
-                showToast('Your review has been published!', 'success');
-                form.reset();
-                const starContainer = document.getElementById('reviewStarRating');
-                if (starContainer) {
-                    starContainer.querySelectorAll('i').forEach(s => {
-                        s.classList.remove('selected');
-                        s.style.fill = 'none';
-                        s.style.stroke = 'var(--muted)';
-                    });
-                    document.getElementById('starRatingInput').value = '0';
-                }
-                loadPublicReviews();
-            } else {
-                showToast(data.message || 'Failed to submit review', 'error');
-            }
-        })
-        .catch(err => {
-            btn.classList.remove('loading');
-            btn.innerText = originalText;
-            showToast('Error submitting review', 'error');
-        });
-        return;
-    }
-
-    // -- SPECIAL LOGIC: Visitor Pre-Approval --
-    const visitorNameInput = form.querySelector('#visitor-name');
-    if (visitorNameInput) {
-        const visitorName = visitorNameInput.value;
-        const visitorPhone = form.querySelector('#visitor-phone')?.value || 'N/A';
-        const visitorType = form.querySelector('#visitor-type').value;
-        const expectedDate = form.querySelector('#visitor-date').value;
-        const expectedTime = form.querySelector('#visitor-time').value;
-        
-        fetch('/api/visitor-log/pre-approve', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                visitor_name: visitorName,
-                visitor_phone: visitorPhone,
-                visitor_type: visitorType,
-                purpose: visitorType,
-                expected_date: expectedDate,
-                expected_time: expectedTime
-            })
-        })
-        .then(res => res.json())
-        .then(data => {
-            btn.classList.remove('loading');
-            btn.innerText = originalText;
-            if (data.success) {
-                showToast('Visitor Pre-Approved!', 'success');
-                form.reset();
-                loadResidentVisitors();
-            } else {
-                showToast(data.message || 'Failed to pre-approve visitor', 'error');
-            }
-        })
-        .catch(err => {
-            btn.classList.remove('loading');
-            btn.innerText = originalText;
-            showToast('Error pre-approving visitor', 'error');
-        });
-        return;
-    }
-
-    // Default form behavior for other forms
-    setTimeout(() => {
-        btn.classList.remove('loading');
-        btn.innerText = originalText;
-        showToast(successMsg, 'success');
-        event.target.reset();
-        
-        // --- Reset privacy toggle ---
-        const privacyToggle = document.getElementById('privacyToggle');
-        if (privacyToggle) {
-            privacyToggle.querySelectorAll('.toggle-btn').forEach(b => b.classList.remove('active'));
-            privacyToggle.querySelector('[data-value="private"]').classList.add('active');
-        }
-        
-        // Reset visitor toggle
-        const visitorToggle = document.getElementById('visitorToggle');
-        if(visitorToggle && successMsg.includes('Visitor')) {
-            visitorToggle.querySelectorAll('.toggle-btn').forEach(b => b.classList.remove('active'));
-            visitorToggle.querySelector('[data-target="pre-approve-form"]').classList.add('active');
-            document.getElementById('pre-approve-form').classList.add('active');
-            document.getElementById('pending-requests-list').classList.remove('active');
-        }
-    }, 1500);
 }
 
-function showToast(msg, type) {
-    const container = document.getElementById('toastContainer');
-    const toast = document.createElement('div');
-    toast.className = `toast ${type}`;
-    toast.innerHTML = `<div class="toast-content"><div class="toast-title">${type === 'success' ? 'Success' : 'Error'}</div><div class="toast-msg">${escapeHtml(msg)}</div></div>`;
-    container.appendChild(toast);
-    setTimeout(() => toast.classList.add('show'), 10);
-    setTimeout(() => { toast.classList.remove('show'); setTimeout(() => toast.remove(), 300); }, 3000);
+function showToast(message, type) {
+    window.urvoicToast(message, type);
 }
 
 // --- RATING SCRIPT (Dashboard) ---
@@ -1597,98 +1450,7 @@ function initAnnouncementButtons() {
 
 // --- NEW: Inline Profile Edit Logic ---
 function initProfileEdit() {
-    const profileView = document.getElementById('my-profile-view');
-    if (!profileView) return;
-
-    // --- Handle list items (Name, Email, Phone, Gender) ---
-    const editItems = profileView.querySelectorAll('.profile-detail-item[data-field-name]');
-    editItems.forEach(item => {
-        const editButton = item.querySelector('.btn-edit-toggle');
-        const saveButton = item.querySelector('.btn-save');
-        const cancelButton = item.querySelector('.btn-cancel');
-        const valueSpan = item.querySelector('.profile-detail-value');
-        const editInput = item.querySelector('.profile-edit-input');
-        const fieldName = item.dataset.fieldName;
-
-        // Click EDIT icon
-        editButton.addEventListener('click', () => {
-            // Reset any other open fields first
-            editItems.forEach(i => i.classList.remove('is-editing'));
-            
-            // Set input to current value and show edit UI
-            editInput.value = valueSpan.dataset.originalValue;
-            // For <select>, explicitly set the selected option
-            if (editInput.tagName === 'SELECT') {
-                editInput.value = valueSpan.dataset.originalValue || 'Not set';
-            }
-            item.classList.add('is-editing');
-        });
-
-        // Click CANCEL icon
-        cancelButton.addEventListener('click', () => {
-            item.classList.remove('is-editing');
-            // No need to reset input, it'll be set on next edit click
-        });
-
-        // Click SAVE icon
-        saveButton.addEventListener('click', () => {
-            const newValue = editInput.value;
-            
-            // --- Simulate API Save ---
-            // In a real app, you'd send this to a server
-            console.log(`Saving ${fieldName}: ${newValue}`);
-            showToast(`${fieldName} updated successfully!`, 'success');
-            
-            // Update the display value
-            valueSpan.textContent = newValue;
-            valueSpan.dataset.originalValue = newValue; // Store new "original" value
-            
-            // Reset styles if value was "Not set"
-            if (fieldName === 'Gender' && newValue !== 'Not set') {
-                valueSpan.style.color = 'var(--dark)';
-                valueSpan.style.fontStyle = 'normal';
-            } else if (fieldName === 'Gender' && newValue === 'Not set') {
-                valueSpan.style.color = 'var(--muted)';
-                valueSpan.style.fontStyle = 'italic';
-            }
-            
-            // Hide edit UI
-            item.classList.remove('is-editing');
-        });
-    });
-
-    // --- Handle BIO Section ---
-    const bioContainer = profileView.querySelector('.profile-bio-container');
-    if (bioContainer) {
-        const editButton = bioContainer.querySelector('.btn-edit-toggle');
-        const saveButton = bioContainer.querySelector('.btn-save');
-        const cancelButton = bioContainer.querySelector('.btn-cancel');
-        const valuePara = bioContainer.querySelector('.profile-detail-value');
-        const editInput = bioContainer.querySelector('.profile-edit-input');
-        const fieldName = bioContainer.dataset.fieldName;
-
-        editButton.addEventListener('click', () => {
-            editInput.value = valuePara.dataset.originalValue;
-            bioContainer.classList.add('is-editing');
-        });
-
-        cancelButton.addEventListener('click', () => {
-            bioContainer.classList.remove('is-editing');
-        });
-
-        saveButton.addEventListener('click', () => {
-            const newValue = editInput.value;
-            
-            // --- Simulate API Save ---
-            console.log(`Saving ${fieldName}: ${newValue}`);
-            showToast('Bio updated successfully!', 'success');
-
-            valuePara.textContent = newValue;
-            valuePara.dataset.originalValue = newValue;
-            
-            bioContainer.classList.remove('is-editing');
-        });
-    }
+    window.installUrvoicProfileEdit();
 }
 
 
@@ -1711,6 +1473,11 @@ let currentVisitorId = null;
 function initSocketIO() {
     if (typeof io !== 'undefined') {
         const socket = io();
+    residentSocket = socket;
+    socket.on('gate_status_changed', () => window.dispatchEvent(new Event('urvoic:notifications')));
+    socket.on('new_message', data => {
+        if (currentChatGroupId && (!data.group_id || data.group_id === currentChatGroupId)) loadChatMessages(currentChatGroupId);
+    });
         
         socket.on('connect', function() {
             console.log('Socket.IO connected');
@@ -1785,7 +1552,7 @@ function respondToVisitor(action) {
 // --- SIDEBAR & NOTIFICATION SCRIPT ---
 document.addEventListener('DOMContentLoaded', function() {
     initLogout();
-    initResidentPhotoUpload();
+
     initResidentNotifications();
     initChatInput();
     initRatingStars();
@@ -1881,18 +1648,21 @@ document.addEventListener('DOMContentLoaded', function() {
     // --- Initialize all functions that were in body.onload ---
     initRating();
     initReviewStars();
+    document.getElementById('review-category')?.addEventListener('change', loadBusinessesForReview);
     initAnnouncementButtons();
     initProfileEdit();
     initRequestTypeToggle();
-    initQRGenerator();
     initRatingStars();
-    updateDuesList();
+
     initBackButtonHandling();
     initHomeLinkNav();
-    initResidentPhotoUpload();
+
     initResidentNotifications();
     loadActivityLogs();
-    lucide.createIcons();
+    document.getElementById('heroSearchInput')?.addEventListener('keydown', event => {
+        if (event.key === 'Enter') handleSearch();
+    });
+    window.lucide?.createIcons();
 });
 
 // Global function to toggle notifications
@@ -1916,38 +1686,6 @@ function toggleNotifications() {
     }
 }
 
-function initResidentPhotoUpload() {
-    const photoInput = document.getElementById('resident-photo-input');
-    if (!photoInput) return;
-    photoInput.addEventListener('change', (e) => {
-        const file = e.target.files[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (event) => {
-            const photoData = event.target.result;
-            fetch('/api/profile/photo', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ photo: photoData })
-            })
-            .then(res => res.json())
-            .then(data => {
-                if (data.success) {
-                    document.getElementById('resident-pic-placeholder').style.display = 'none';
-                    const img = document.getElementById('resident-profile-pic');
-                    img.src = photoData;
-                    img.style.display = 'block';
-                    showToast('Profile photo updated!', 'success');
-                    addResidentActivity('Profile photo updated');
-                } else {
-                    showToast('Failed to update photo', 'error');
-                }
-            })
-            .catch(err => showToast('Failed to upload photo', 'error'));
-        };
-        reader.readAsDataURL(file);
-    });
-}
 
 function initResidentNotifications() {
     const notifyBtn = document.getElementById('header-notify-btn');
@@ -1964,7 +1702,7 @@ function initResidentNotifications() {
 function addResidentActivity(text) {
     const list = document.querySelector('.activity-list');
     if (!list) return;
-    const time = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const time = new Date().toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
     const li = document.createElement('li');
     li.innerHTML = `<i data-lucide="check-circle" class="activity-icon-sm" style="color: var(--brand);"></i><span class="activity-text">${escapeHtml(text)}</span><span class="activity-timestamp">${escapeHtml(time)}</span>`;
     list.insertBefore(li, list.firstChild);
@@ -1994,7 +1732,7 @@ function loadResidentDashboard() {
                             <span class="activity-timestamp">${new Date(act.created_at || act.timestamp).toLocaleTimeString()}</span>
                         </li>
                     `).join('');
-                    lucide.createIcons();
+                    window.lucide?.createIcons();
                 }
             }
         })
@@ -2012,3 +1750,25 @@ function loadResidentDashboard() {
 }
 
 window.addEventListener('load', loadResidentDashboard);
+document.getElementById('visitor-preapproval-form')?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector('button');
+    button.disabled = true;
+    try {
+        const response = await fetch('/api/visitor-log/pre-approve', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(Object.fromEntries(new FormData(form))),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message);
+        form.reset();
+        window.urvoicToast(result.message, 'success');
+        loadResidentVisitors();
+    } catch (error) {
+        window.urvoicToast(error.message || 'Could not pre-approve this visitor.', 'error');
+    } finally {
+        button.disabled = false;
+    }
+});

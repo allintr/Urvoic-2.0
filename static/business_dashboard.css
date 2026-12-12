@@ -877,3 +877,7 @@ body{
   .btn-primary { max-width: 200px; width: auto; }
   .btn-cancel { max-width: 200px; width: auto; }
 }
+.calendar-bookings { list-style: none; padding: 18px; margin: 0; }
+.calendar-bookings li { padding: 12px 0; border-bottom: 1px solid #dce6df; }
+.calendar-bookings li p { margin: 4px 0 0; color: #526960; }
+.review-reply-form textarea { display: block; width: 100%; max-width: 36rem; min-height: 80px; margin: 10px 0; padding: 9px; border: 1px solid #96baab; border-radius: 8px; font: inherit; }

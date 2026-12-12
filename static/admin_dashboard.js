@@ -13,7 +13,7 @@ function escapeHtml(str) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    lucide.createIcons();
+    window.lucide?.createIcons();
     initRating();
     initSidebar();
     initAnnouncementPage();
@@ -25,7 +25,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initVisitorPageTabs();
     initLogout();
     initHomeLinkNav();
-    initAdminPhotoUpload();
+
     initAdminNotifications();
     initBackButtonHandling();
     initPaymentDetailButtons();
@@ -89,7 +89,7 @@ function navigateToView(viewId, addToHistory = true) {
         }
         
         window.scrollTo(0, 0);
-        lucide.createIcons();
+        window.lucide?.createIcons();
     }
 }
 
@@ -121,9 +121,9 @@ function loadActivityLogs() {
                 if (list && data.activities.length > 0) {
                     list.innerHTML = data.activities.slice(0, 5).map(act => {
                         const icon = getActivityIcon(act.action);
-                        return `<li><i data-lucide="${icon}" class="activity-icon-sm" style="color: var(--brand);"></i><span class="activity-text">${escapeHtml(act.description)}</span></li>`;
+                        return `<li><i data-lucide="${icon}" class="activity-icon-sm" style="color: var(--brand);"></i><span class="activity-text">${escapeHtml(act.description)}<time class="activity-timestamp">${escapeHtml(window.urvoicTimestamp(act.created_at))}</time></span></li>`;
                     }).join('');
-                    lucide.createIcons();
+                    window.lucide?.createIcons();
                 } else if (list) {
                     list.innerHTML = '<li style="text-align:center;color:#999;">No recent activity</li>';
                 }
@@ -146,96 +146,8 @@ function getActivityIcon(action) {
     return icons[action] || 'activity';
 }
 
-function getTimeAgo(date) {
-    const seconds = Math.floor((new Date() - date) / 1000);
-    if (seconds < 60) return 'Just now';
-    if (seconds < 3600) return Math.floor(seconds / 60) + ' min ago';
-    if (seconds < 86400) return Math.floor(seconds / 3600) + ' hours ago';
-    return Math.floor(seconds / 86400) + ' days ago';
-}
 
-function loadMyProfileData() {
-    fetch('/api/current-user')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success && data.user) {
-                const user = data.user;
-                
-                const nameEl = document.querySelector('#my-profile-view .profile-detail-item[data-field-name="Name"] .profile-detail-value');
-                if (nameEl) nameEl.textContent = user.full_name || 'N/A';
-                
-                const emailEl = document.querySelector('#my-profile-view .profile-detail-item[data-field-name="Email"] .profile-detail-value');
-                if (emailEl) emailEl.textContent = user.email || 'N/A';
-                
-                const phoneEl = document.querySelector('#my-profile-view .profile-detail-item[data-field-name="Phone"] .profile-detail-value');
-                if (phoneEl) phoneEl.textContent = user.phone || 'N/A';
-                
-                const roleEl = document.querySelector('#my-profile-view .profile-detail-item[data-field-name="Role"] .profile-detail-value');
-                if (roleEl) roleEl.textContent = user.role ? (user.role.charAt(0).toUpperCase() + user.role.slice(1)) : 'Admin';
-                
-                const flatEl = document.querySelector('#my-profile-view .profile-detail-item[data-field-name="Flat Number"] .profile-detail-value');
-                if (flatEl) flatEl.textContent = user.flat_number || 'N/A';
-                
-                const societyEl = document.querySelector('#my-profile-view .profile-detail-item[data-field-name="Society"] .profile-detail-value');
-                if (societyEl) societyEl.textContent = user.society_name || 'N/A';
-                
-                const sidebarName = document.querySelector('.sidebar-profile .profile-name');
-                if (sidebarName) sidebarName.textContent = user.full_name || 'Admin';
-                
-                const sidebarFlat = document.querySelector('.sidebar-profile .profile-flat');
-                if (sidebarFlat) sidebarFlat.textContent = user.society_name || 'Society';
-                
-                const sidebarInitial = document.querySelector('.sidebar-profile .profile-pic-placeholder');
-                if (sidebarInitial && user.full_name) {
-                    sidebarInitial.textContent = user.full_name.charAt(0).toUpperCase();
-                }
-                
-                const placeholder = document.getElementById('admin-pic-placeholder');
-                const profilePic = document.getElementById('admin-profile-pic');
-                if (user.profile_photo && profilePic && placeholder) {
-                    profilePic.src = user.profile_photo;
-                    profilePic.style.display = 'block';
-                    placeholder.style.display = 'none';
-                } else if (placeholder && user.full_name) {
-                    placeholder.textContent = user.full_name.charAt(0).toUpperCase();
-                }
-            }
-        })
-        .catch(err => console.log('Error loading profile data'));
-}
 
-function initAdminPhotoUpload() {
-    const photoInput = document.getElementById('admin-photo-input');
-    if (!photoInput) return;
-    photoInput.addEventListener('change', (e) => {
-        const file = e.target.files[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (event) => {
-            const photoData = event.target.result;
-            fetch('/api/profile/photo', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ photo: photoData })
-            })
-            .then(res => res.json())
-            .then(data => {
-                if (data.success) {
-                    document.getElementById('admin-pic-placeholder').style.display = 'none';
-                    const img = document.getElementById('admin-profile-pic');
-                    img.src = photoData;
-                    img.style.display = 'block';
-                    showToast('Profile photo updated!', 'success');
-                    addAdminActivity('Profile photo updated');
-                } else {
-                    showToast('Failed to update photo', 'error');
-                }
-            })
-            .catch(err => showToast('Failed to upload photo', 'error'));
-        };
-        reader.readAsDataURL(file);
-    });
-}
 
 function initAdminNotifications() {
     const notifyBtn = document.getElementById('header-notify-btn');
@@ -252,7 +164,7 @@ function initAdminNotifications() {
 function addAdminActivity(text) {
     const list = document.querySelector('.activity-list');
     if (!list) return;
-    const time = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const time = new Date().toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
     const li = document.createElement('li');
     li.innerHTML = `<i data-lucide="check-circle" class="activity-icon-sm" style="color: var(--brand);"></i><span class="activity-text">${escapeHtml(text)}</span><span class="activity-timestamp">${escapeHtml(time)}</span>`;
     list.insertBefore(li, list.firstChild);
@@ -293,15 +205,8 @@ function initLogout() {
 
 
 // --- Toast Notification Function ---
-function showToast(msg, type) {
-    const container = document.getElementById('toastContainer');
-    if (!container) return;
-    const toast = document.createElement('div');
-    toast.className = `toast ${type}`;
-    toast.innerHTML = `<div class="toast-content"><div class="toast-title">${type === 'success' ? 'Success' : 'Error'}</div><div class="toast-msg">${escapeHtml(msg)}</div></div>`;
-    container.appendChild(toast);
-    setTimeout(() => toast.classList.add('show'), 10);
-    setTimeout(() => { toast.classList.remove('show'); setTimeout(() => toast.remove(), 300); }, 3000);
+function showToast(message, type) {
+    window.urvoicToast(message, type);
 }
 
 function initRating() {
@@ -581,210 +486,13 @@ function initPaymentsPage() {
     });
 }
 
-let currentAdminQRData = null;
-
-function preApproveVisitorAdmin() {
-    const name = document.getElementById('visitor-name').value.trim();
-    const flat = document.getElementById('visitor-flat-admin').value.trim();
-    const type = document.getElementById('visitor-type')?.value || 'Guest';
-    const date = document.getElementById('visitor-date')?.value || '';
-    const time = document.getElementById('visitor-time')?.value || '';
-    
-    if (!name || !flat) {
-        showToast('Visitor Name and Flat No. are required', 'error');
-        return;
-    }
-
-    const submitBtn = document.querySelector('#admin-visitor-form button[type="submit"]');
-    if (submitBtn) {
-        if (submitBtn.disabled) return;
-        submitBtn.disabled = true;
-        submitBtn.textContent = 'Processing...';
-    }
-
-    fetch('/api/visitors/pre-approve-admin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-            visitor_name: name,
-            flat_number: flat,
-            purpose: type,
-            expected_date: date || null,
-            expected_time: time || null
-        })
-    })
-    .then(res => res.json())
-    .then(data => {
-        if (submitBtn) {
-            submitBtn.disabled = false;
-            submitBtn.textContent = 'Pre-Approve Entry';
-        }
-        if (data.success) {
-            currentAdminQRData = { name, flat, type, date, time }; 
-            const form = document.getElementById('admin-visitor-form');
-            if (form) form.reset();
-            const qrContainer = document.getElementById('admin-qr-container');
-            if (qrContainer) qrContainer.style.display = 'none'; 
-            showToast(`Visitor ${name} pre-approved!`, 'success');
-            loadVisitorLog();
-        } else {
-             showToast(data.message || 'Failed to pre-approve visitor', 'error');
-        }
-    })
-    .catch(err => {
-        if (submitBtn) {
-            submitBtn.disabled = false;
-            submitBtn.textContent = 'Pre-Approve Entry';
-        }
-        showToast('Error connecting to server for pre-approval', 'error');
-    });
-}
-
-function generateAdminVisitorQR() {
-    const name = document.getElementById('visitor-name').value;
-    const flat = document.getElementById('visitor-flat-admin').value;
-    const type = document.getElementById('visitor-type').value;
-    const date = document.getElementById('visitor-date').value;
-    const time = document.getElementById('visitor-time').value;
-    
-    if (!name || !flat || !type || !date || !time) {
-        showToast('Please fill all fields before generating QR', 'error');
-        return;
-    }
-    
-    currentAdminQRData = { name, flat, type, date, time };
-    
-    const qrData = JSON.stringify(currentAdminQRData);
-    const container = document.getElementById('admin-qr-code');
-    container.innerHTML = '';
-    
-    try {
-        new QRCode(container, {
-            text: qrData,
-            width: 200,
-            height: 200,
-            colorDark: '#000000',
-            colorLight: '#ffffff',
-            correctLevel: QRCode.CorrectLevel.H
-        });
-        
-        document.getElementById('admin-qr-container').style.display = 'block';
-        showToast('QR Code generated successfully!', 'success');
-    } catch (err) {
-        showToast('Failed to generate QR code', 'error');
-        console.error(err);
-    }
-}
-
-function downloadAdminQRCode() {
-    if (!currentAdminQRData) {
-        showToast('Generate QR code first', 'error');
-        return;
-    }
-    
-    const canvas = document.querySelector('#admin-qr-code canvas');
-    if (!canvas) {
-        showToast('QR code not found', 'error');
-        return;
-    }
-    
-    const link = document.createElement('a');
-    link.href = canvas.toDataURL('image/png');
-    link.download = `visitor-qr-${currentAdminQRData.name}-${Date.now()}.png`;
-    link.click();
-    
-    showToast('QR Code downloaded!', 'success');
-}
-
 function initVisitorLogPage() {
-    const form = document.getElementById('admin-visitor-form');
-    if (form) {
-        form.addEventListener('submit', (e) => {
-            e.preventDefault();
-            preApproveVisitorAdmin();
-        });
-    }
+    loadVisitorLog();
 }
 
 // --- UPDATED: Profile Edit Logic to handle Dropdowns/Multiple Inputs ---
 function initProfileEdit() {
-    const profileView = document.getElementById('my-profile-view');
-    if (!profileView) return;
-
-    // Handle list items
-    const editItems = profileView.querySelectorAll('.profile-detail-item[data-field-name]');
-    editItems.forEach(item => {
-        const editButton = item.querySelector('.btn-edit-toggle');
-        const saveButton = item.querySelector('.btn-save');
-        const cancelButton = item.querySelector('.btn-cancel');
-        const valueSpan = item.querySelector('.profile-detail-value');
-        const fieldName = item.dataset.fieldName;
-        
-        // Find inputs - might be one or multiple (like in Vehicle)
-        const editContainer = item.querySelector('.profile-detail-edit');
-        const inputs = editContainer.querySelectorAll('.profile-edit-input');
-
-        if (!editButton) return; 
-
-        editButton.addEventListener('click', () => {
-            editItems.forEach(i => i.classList.remove('is-editing'));
-            
-            // Special handling if there are multiple inputs (like Vehicle)
-            if(inputs.length > 1) {
-                // Don't auto-fill for now, just show the edit view
-            } else if (inputs.length === 1) {
-                inputs[0].value = valueSpan.dataset.originalValue;
-            }
-            item.classList.add('is-editing');
-        });
-
-        cancelButton.addEventListener('click', () => {
-            item.classList.remove('is-editing');
-        });
-
-        saveButton.addEventListener('click', () => {
-            let newValue = "";
-            
-            if (inputs.length > 1) {
-                // Combine values (e.g. Car - DL 1234)
-                let parts = [];
-                inputs.forEach(input => parts.push(input.value));
-                newValue = parts.join(" - "); 
-            } else {
-                newValue = inputs[0].value;
-            }
-            
-            showToast(`${fieldName} updated successfully!`, 'success');
-            valueSpan.textContent = newValue;
-            valueSpan.dataset.originalValue = newValue;
-            item.classList.remove('is-editing');
-        });
-    });
-    
-    // Handle BIO Section
-    const bioContainer = profileView.querySelector('.profile-bio-container');
-    if (bioContainer) {
-        const editButton = bioContainer.querySelector('.btn-edit-toggle');
-        const saveButton = bioContainer.querySelector('.btn-save');
-        const cancelButton = bioContainer.querySelector('.btn-cancel');
-        const valuePara = bioContainer.querySelector('.profile-detail-value');
-        const editInput = bioContainer.querySelector('.profile-edit-input');
-
-        editButton.addEventListener('click', () => {
-            editInput.value = valuePara.dataset.originalValue;
-            bioContainer.classList.add('is-editing');
-        });
-        cancelButton.addEventListener('click', () => {
-            bioContainer.classList.remove('is-editing');
-        });
-        saveButton.addEventListener('click', () => {
-            const newValue = editInput.value;
-            showToast('Bio updated successfully!', 'success');
-            valuePara.textContent = newValue;
-            valuePara.dataset.originalValue = newValue;
-            bioContainer.classList.remove('is-editing');
-        });
-    }
+    window.installUrvoicProfileEdit();
 }
 
 const assignModal = document.getElementById('assign-modal');
@@ -1036,7 +744,7 @@ function displayPendingResidents(residents) {
             </div>
         </div>
     `;}).join('');
-    lucide.createIcons();
+    window.lucide?.createIcons();
 }
 
 function displayPendingGuards(guards) {
@@ -1065,7 +773,7 @@ function displayPendingGuards(guards) {
             </div>
         </div>
     `;}).join('');
-    lucide.createIcons();
+    window.lucide?.createIcons();
 }
 
 function displayApprovalRequests(requests) {
@@ -1094,7 +802,7 @@ function displayApprovalRequests(requests) {
             </div>
         </div>
     `;}).join('');
-    lucide.createIcons();
+    window.lucide?.createIcons();
 }
 
 function displayApprovedResidents(residents) {
@@ -1124,7 +832,7 @@ function displayApprovedResidents(residents) {
             </div>
         </div>
     `;}).join('');
-    lucide.createIcons();
+    window.lucide?.createIcons();
 }
 
 function displayApprovedGuards(guards) {
@@ -1345,7 +1053,7 @@ function displayAnnouncements(announcements) {
             </div>
         `;
     }).join('');
-    lucide.createIcons();
+    window.lucide?.createIcons();
 }
 
 function editAnnouncement(id) {
@@ -1389,7 +1097,8 @@ function showVisitorLogPage() {
     loadVisitorLog();
 }
 
-function showPaymentsPage() { 
+function showPaymentsPage() {
+    loadPlatformBills();
     navigateToView('payments-view');
     loadPayments();
 }
@@ -1500,7 +1209,7 @@ function displayMaintenanceRequests(requests) {
     document.getElementById('maint-pending-count').textContent = pendingCount > 0 ? pendingCount : '';
     document.getElementById('maint-progress-count').textContent = progressCount > 0 ? progressCount : '';
     
-    lucide.createIcons();
+    window.lucide?.createIcons();
     applyMaintenanceFilter();
 }
 
@@ -1598,8 +1307,8 @@ function displayVisitorLog(visitors) {
             iconType = 'log-out';
             if (v.entry_time) {
                 const entryDate = new Date(v.entry_time);
-                const entryTimeStr = entryDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ', ' + entryDate.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-                const exitTimeStr = v.exit_time ? new Date(v.exit_time).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '';
+                const entryTimeStr = entryDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ', ' + entryDate.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
+                const exitTimeStr = v.exit_time ? new Date(v.exit_time).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) : '';
                 timeInfo = `Entered: ${entryTimeStr}<br>Exited: ${exitTimeStr}`;
             } else {
                 timeInfo = 'Visit completed';
@@ -1610,7 +1319,7 @@ function displayVisitorLog(visitors) {
             iconType = 'door-open';
             if (v.entry_time) {
                 const entryDate = new Date(v.entry_time);
-                const entryTimeStr = entryDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ', ' + entryDate.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+                const entryTimeStr = entryDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ', ' + entryDate.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
                 timeInfo = `Entered: ${entryTimeStr}`;
             } else {
                 timeInfo = 'Currently inside';
@@ -1620,7 +1329,7 @@ function displayVisitorLog(visitors) {
             statusText = 'Denied';
             iconType = 'x-circle';
             const attemptDate = v.entry_time ? new Date(v.entry_time) : (v.created_at ? new Date(v.created_at) : new Date());
-            const attemptTimeStr = attemptDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ', ' + attemptDate.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+            const attemptTimeStr = attemptDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ', ' + attemptDate.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
             timeInfo = `Attempted: ${attemptTimeStr}`;
         } else if (v.is_pre_approved || v.permission_status === 'pre-approved' || v.permission_status === 'pre_approved') {
             statusClass = 'status-preapproved';
@@ -1662,7 +1371,7 @@ function displayVisitorLog(visitors) {
             </div>
         `;
     }).join('');
-    lucide.createIcons();
+    window.lucide?.createIcons();
 }
 
 function displayPendingVisitors(visitors) {
@@ -1691,7 +1400,7 @@ function displayPendingVisitors(visitors) {
             </div>
         </div>
     `;}).join('');
-    lucide.createIcons();
+    window.lucide?.createIcons();
 }
 
 function approveVisitor(id) {
@@ -1749,6 +1458,8 @@ function displayPayments(payments) {
     if (!memberList) return;
     
     if (payments.length === 0) {
+        document.getElementById('payments-collected-total').textContent = '₹0';
+        document.getElementById('payments-pending-total').textContent = '₹0';
         memberList.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No payment records</p>';
         return;
     }
@@ -1773,7 +1484,7 @@ function displayPayments(payments) {
         const statusClass = p.status === 'paid' ? 'paid' : 'pending';
         const bgColor = p.status === 'paid' ? '#e5f6e8' : '#fdecec';
         const initial = (p.payer_name || 'U').charAt(0).toUpperCase();
-        const dateStr = p.paid_date ? new Date(p.paid_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '--';
+        const dateStr = p.paid_date ? new Date(p.paid_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '--';
         
         return `
             <div class="member-list-item payment-summary-item" 
@@ -1783,11 +1494,13 @@ function displayPayments(payments) {
                  data-amount="₹${escapeHtml(p.amount)}" 
                  data-status="${escapeHtml(p.status)}" 
                  data-date="${escapeHtml(dateStr)}"
+                 data-due-date="${escapeHtml(p.due_date || '')}"
+                 data-has-attachment="${Boolean(p.photo_url)}"
                  onclick="showPaymentDetail(this)">
                 <div class="profile-pic-placeholder-sm" style="background-color: ${bgColor};">${escapeHtml(initial)}</div>
                 <div class="member-info">
                     <div class="member-name">${escapeHtml(p.payer_name || 'Unknown')}</div>
-                    <div class="member-detail">Flat ${escapeHtml(p.flat_number)}</div>
+                    <div class="member-detail">Flat ${escapeHtml(p.flat_number)} · ${escapeHtml(p.description || 'Society bill')} · ₹${escapeHtml(p.amount)}</div>
                 </div>
                 <div class="member-actions">
                     <span class="payment-status-badge ${statusClass}">${p.status === 'paid' ? 'Paid' : 'Pending'}</span>
@@ -1810,6 +1523,11 @@ function showPaymentDetail(element) {
     document.getElementById('detail-amount').textContent = amount;
     document.getElementById('detail-status').textContent = status === 'paid' ? 'Paid' : 'Pending';
     document.getElementById('detail-date').textContent = date;
+    document.getElementById('detail-month').textContent = element.dataset.dueDate || '—';
+    const attachment = document.getElementById('detail-attachment');
+    attachment.hidden = element.dataset.hasAttachment !== 'true';
+    if (attachment.hidden) attachment.removeAttribute('href');
+    else attachment.href = '/api/payments/' + id + '/photo';
     
     const detailView = document.getElementById('payment-detail-view');
     detailView.style.display = 'block';
@@ -1889,25 +1607,43 @@ function initPaymentDetailButtons() {
     }
 }
 
+async function loadBillRecipients() {
+    const select = document.getElementById('bill-recipient');
+    select.replaceChildren(new Option('Loading residents…', ''));
+    select.disabled = true;
+    try {
+        const response = await fetch('/api/admin/bill-recipients');
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message);
+        select.replaceChildren(new Option(result.residents.length ? 'Select a resident' : 'No active residents', ''),
+            ...result.residents.map(item => new Option(item.flat + ' · ' + item.name, item.id)));
+        select.disabled = !result.residents.length;
+    } catch {
+        select.replaceChildren(new Option('Could not load residents', ''));
+    }
+}
+
 function openCreateBillModal() {
     const modal = document.getElementById('create-bill-modal');
     if (modal) {
-        modal.style.display = 'flex';
+        modal.classList.add('active');
+        loadBillRecipients();
         const today = new Date();
         const nextMonth = new Date(today.getFullYear(), today.getMonth() + 1, 10);
         const dateInput = document.getElementById('bill-due-date');
         if (dateInput) {
-            dateInput.value = nextMonth.toISOString().split('T')[0];
+            dateInput.value = nextMonth.getFullYear() + '-' + String(nextMonth.getMonth() + 1).padStart(2, '0') + '-10';
         }
-        lucide.createIcons();
+        window.lucide?.createIcons();
     }
 }
 
 function closeCreateBillModal() {
     const modal = document.getElementById('create-bill-modal');
     if (modal) {
-        modal.style.display = 'none';
+        modal.classList.remove('active');
         document.getElementById('create-bill-form').reset();
+        document.getElementById('bill-individual-field').hidden = true;
     }
 }
 
@@ -1918,6 +1654,9 @@ function initCreateBillForm() {
     form.addEventListener('submit', function(e) {
         e.preventDefault();
         submitCreateBill();
+    });
+    document.getElementById('bill-audience').addEventListener('change', event => {
+        document.getElementById('bill-individual-field').hidden = event.target.value !== 'individual';
     });
     
     const modal = document.getElementById('create-bill-modal');
@@ -1930,12 +1669,18 @@ function initCreateBillForm() {
     }
 }
 
-function submitCreateBill() {
+async function submitCreateBill() {
     const title = document.getElementById('bill-title').value.trim();
     const amount = document.getElementById('bill-amount').value;
     const dueDate = document.getElementById('bill-due-date').value;
     const description = document.getElementById('bill-description').value.trim();
     const photoInput = document.getElementById('bill-photo');
+    const individual = document.getElementById('bill-audience').value === 'individual';
+    const recipient = Number(document.getElementById('bill-recipient').value);
+    if (individual && !recipient) {
+        showToast('Select a resident to bill', 'error');
+        return;
+    }
     
     if (!title || !amount || !dueDate) {
         showToast('Please fill in all required fields', 'error');
@@ -1946,53 +1691,35 @@ function submitCreateBill() {
     const originalText = submitBtn.innerHTML;
     submitBtn.disabled = true;
     submitBtn.innerHTML = '<i data-lucide="loader" style="width: 16px; height: 16px; margin-right: 8px; animation: spin 1s linear infinite;"></i>Sending...';
-    lucide.createIcons();
+    window.lucide?.createIcons();
     
     const billData = {
         title: title,
         amount: parseFloat(amount),
         due_date: dueDate,
-        description: description
+        description: description,
+        recipient_id: individual ? recipient : null
     };
     
-    if (photoInput && photoInput.files && photoInput.files[0]) {
-        const reader = new FileReader();
-        reader.onload = function(e) {
-            billData.photo = e.target.result;
-            sendBillToServer(billData, submitBtn, originalText);
-        };
-        reader.readAsDataURL(photoInput.files[0]);
-    } else {
-        sendBillToServer(billData, submitBtn, originalText);
+    try {
+        billData.photo = await window.readUrvoicPhoto(photoInput.files[0]);
+        const response = await fetch('/api/admin/create-bill', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(billData)
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message);
+        showToast(data.message || 'Bill sent.', 'success');
+        closeCreateBillModal();
+        loadPayments();
+    } catch (error) {
+        showToast(error.message || 'Bill could not be sent.', 'error');
+    } finally {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = originalText;
+        window.lucide?.createIcons();
     }
-}
-
-function sendBillToServer(billData, submitBtn, originalText) {
-    fetch('/api/admin/create-bill', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(billData)
-    })
-    .then(res => res.json())
-    .then(data => {
-        submitBtn.disabled = false;
-        submitBtn.innerHTML = originalText;
-        lucide.createIcons();
-        
-        if (data.success) {
-            showToast(data.message || `Bill sent to ${data.bills_created} residents!`, 'success');
-            closeCreateBillModal();
-            loadPayments();
-        } else {
-            showToast(data.message || 'Failed to create bill', 'error');
-        }
-    })
-    .catch(err => {
-        submitBtn.disabled = false;
-        submitBtn.innerHTML = originalText;
-        lucide.createIcons();
-        showToast('Error connecting to server', 'error');
-    });
 }
 
 function loadChatGroups() {
@@ -2045,7 +1772,7 @@ function displayChatGroups(groups) {
         `);
     }
     
-    lucide.createIcons();
+    window.lucide?.createIcons();
 }
 
 function loadChatMessages(groupId) {
@@ -2071,7 +1798,7 @@ function displayChatMessages(messages) {
     container.innerHTML = messages.map(m => {
         const isOwn = m.sender_id === window.currentUserId;
         const time = new Date(m.created_at);
-        const timeStr = time.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+        const timeStr = time.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
         
         return `
             <div class="chat-message ${isOwn ? 'sent' : 'received'}">
@@ -2149,7 +1876,7 @@ function displayApprovedBusinesses(businesses) {
             </div>
         </div>
     `).join('');
-    lucide.createIcons();
+    window.lucide?.createIcons();
 }
 
 function promptCreateChatGroup() {
@@ -2230,7 +1957,7 @@ function navigateToInfo(pageKey) {
         document.getElementById('pageSubtitle').innerText = data.subtitle;
         document.getElementById('pageContent').innerHTML = data.content;
         infoView.classList.add('active-view');
-        lucide.createIcons();
+        window.lucide?.createIcons();
         window.scrollTo(0, 0);
     }
 }
@@ -2251,3 +1978,51 @@ function loadDashboardStats() {
 
 // Load stats on page load
 window.addEventListener('load', loadDashboardStats);
+
+
+async function loadPlatformBills() {
+    const region = document.getElementById('admin-platform-bills');
+    const currency = new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR'});
+    try {
+        const response = await fetch('/api/platform-bills');
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message);
+        if (!result.bills.length) {
+            region.textContent = 'No platform bills.';
+            return;
+        }
+        const list = document.createElement('ul');
+        list.className = 'billing-list';
+        for (const bill of result.bills) {
+            const row = document.createElement('li');
+            const title = document.createElement('strong');
+            title.textContent = bill.description + ' · ' + currency.format(bill.amount);
+            const detail = document.createElement('p');
+            detail.textContent = bill.status === 'paid' ? 'Paid · ' + window.urvoicTimestamp(bill.paid_date) :
+                'Pending · Due ' + new Intl.DateTimeFormat('en-IN', {dateStyle: 'medium', timeZone: 'UTC'})
+                    .format(new Date(bill.due_date));
+            row.append(title, detail);
+            if (bill.online_available) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'form-submit-btn';
+                button.textContent = 'Pay online';
+                button.addEventListener('click', async () => {
+                    button.disabled = true;
+                    try {
+                        await window.openUrvoicCheckout(bill.id, 'Urvoic platform bill', loadPlatformBills);
+                    } catch (error) {
+                        showToast(error.message || 'Online payment unavailable.', 'error');
+                    } finally {
+                        button.disabled = false;
+                    }
+                });
+                row.append(button);
+            }
+            list.append(row);
+        }
+        region.replaceChildren(list);
+    } catch (error) {
+        region.textContent = error.message || 'Platform bills could not load.';
+    }
+}

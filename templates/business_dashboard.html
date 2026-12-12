@@ -4,15 +4,18 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Upavan Apartment - Business Dashboard</title>
+    <title>Business Dashboard | Urvoic</title>
     
     <link rel="stylesheet" href="/static/business_dashboard.css">
     
     <script src="https://unpkg.com/lucide@latest"></script>
     
     <script src="/static/business_dashboard.js" defer></script>
+    <link rel="stylesheet" href="/static/dashboard-interactions.css">
+    <script src="/static/dashboard-interactions.js" defer></script>
+    <link rel="icon" href="/static/urvoic-mark.png">
 </head>
-<body>
+<body class="urvoic-dashboard">
 <script>
     window.currentUserId = {{ current_user_id|tojson }};
 </script>
@@ -31,7 +34,6 @@
         <a data-page="bookings" class="btn-sidebar">Bookings</a>
         <a data-page="reviews" class="btn-sidebar">Reviews</a>
         <a data-page="schedule" class="btn-sidebar">Schedule</a>
-        <a data-page="earnings" class="btn-sidebar">Earnings</a>
     </div>
     <div class="sidebar-footer">
         <a href="#" class="btn-sidebar btn-logout">
@@ -64,7 +66,7 @@
   <header class="site-header">
     <div class="header-inner">
       <a class="brand" data-page="dashboard">
-        <img src="https://i.ibb.co/gMrgR5tG/1763226137808-modified.png" alt="Urvoic Logo" class="brand-image" />
+        <img src="/static/urvoic-mark.png" alt="Urvoic Logo" class="brand-image" />
         <span class="brand-name">Urvoic</span>
       </a>
       <div class="header-actions">
@@ -112,11 +114,6 @@
                     <div class="dashboard-icon"> <p class="dashboard-value" id="business-pending-requests">0</p> <div class="icon-bg bg-red-light"> <i data-lucide="bell-ring" class="text-red" width="24" height="24"></i> </div> </div>
                     <p class="dashboard-title">Pending Request</p>
                 </div>
-                
-                <div class="dashboard-card" data-page="earnings" style="cursor: pointer;">
-                    <div class="dashboard-icon"> <p class="dashboard-value" id="business-earnings">₹0</p> <div class="icon-bg bg-green-light"> <i data-lucide="dollar-sign" class="text-green" width="24" height="24"></i> </div> </div>
-                    <p class="dashboard-title">Month's Earnings</p>
-                </div>
 
             </div>
         </div>
@@ -141,10 +138,6 @@
             <div class="service-card" data-page="schedule">
               <div class="service-icon"> <i data-lucide="calendar-clock" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i> </div>
               <div class="service-label">Schedule</div>
-            </div>
-            <div class="service-card" data-page="earnings">
-              <div class="service-icon"> <i data-lucide="bar-chart-2" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i> </div>
-              <div class="service-label">Earnings</div>
             </div>
           </div>
         </div>
@@ -205,6 +198,7 @@
                       <div id="business-pic-placeholder" class="profile-pic-placeholder" style="background-color: var(--blue);">-</div>
                       <input type="file" id="business-photo-input" accept="image/*" style="display: none;">
                       <button type="button" class="profile-edit-btn" onclick="document.getElementById('business-photo-input').click();"> <i data-lucide="camera"></i> </button>
+                    <button type="button" class="photo-remove-btn" data-remove-profile-photo aria-label="Remove profile photo">Remove photo</button>
                   </div>
                   <h2 id="business-profile-name" style="margin: 16px 0 4px 0;">Loading...</h2>
                   <p style="margin: 0; color: var(--muted); font-size: 15px;">Your public business profile. Residents see this when booking.</p>
@@ -374,10 +368,10 @@
               </div>
               <div class="page-card calendar-toolbar">
                   <div class="calendar-nav">
-                      <button class="btn-today">Today</button>
-                      <button class="icon-btn" aria-label="Previous week"><i data-lucide="chevron-left"></i></button>
-                      <button class="icon-btn" aria-label="Next week"><i data-lucide="chevron-right"></i></button>
-                      <span class="calendar-month">November 2025</span>
+                      <button type="button" class="btn-today" data-calendar-step="0">Today</button>
+                      <button class="icon-btn" aria-label="Previous period" type="button" data-calendar-step="-1"><i data-lucide="chevron-left"></i></button>
+                      <button class="icon-btn" aria-label="Next period" type="button" data-calendar-step="1"><i data-lucide="chevron-right"></i></button>
+                      <span class="calendar-month" id="calendar-period" aria-live="polite"></span>
                   </div>
                   <div class="view-toggle">
                       <button class="toggle-btn" data-view="month">Month</button>
@@ -385,65 +379,9 @@
                   </div>
               </div>
               <div class="page-card" style="padding-top: 0;">
-                  <div class="calendar-week-view" id="calendar-week-view">
-                      <p style="text-align:center;color:#999;padding:40px;">Loading calendar...</p>
-                  </div>
-                  <div id="calendar-month-view">
-                      <i data-lucide="calendar-search" style="width: 48px; height: 48px; margin-bottom: 16px;"></i>
-                      <p>Full monthly calendar view coming soon.</p>
-                      <p>(Currently showing Week View)</p>
-                  </div>
-              </div>
-          </div>
-      </main>
-  </div> <div id="earnings-view" class="view-section">
-      <main class="page-main">
-          <div class="container">
-              <div class="page-header">
-                  <button class="icon-btn" data-page="dashboard"> <i data-lucide="arrow-left"></i> </button>
-                  <div class="page-header-icon" style="background-color: var(--brand); color: white;"> <i data-lucide="dollar-sign"></i> </div>
-                  <div>
-                      <h1 class="page-title">Earnings</h1>
-                      <p class="page-subtitle">Track your income and set financial goals</p>
-                  </div>
-              </div>
-              
-              <div class="page-card">
-                  <div class="earning-summary-grid">
-                      <div class="earning-stat-box">
-                          <h2 class="stat-value" id="total-earnings-value">--</h2>
-                          <p class="stat-label">Total Earnings</p>
-                          <h2 class="stat-value" style="margin-top: 24px;" id="total-jobs-value">--</h2>
-                          <p class="stat-label">Jobs Completed</p>
-                      </div>
-                      <div class="earning-goal-box">
-                          <div class="goal-header"> <span class="goal-title">Monthly Goal</span> <button class="btn-edit-goal">Edit Goal</button> </div>
-                          <progress class="goal-progress" id="goal-progress-bar" value="0" max="100"></progress>
-                          <p class="goal-text" id="goal-progress-text">Loading...</p>
-                      </div>
-                  </div>
-              </div>
-
-              <div class="page-card">
-                  <h3 class="feed-title" style="margin-top: 0;">Pending Earnings Confirmation</h3>
-                  <p class="page-subtitle" style="font-size: 15px; margin: -12px 0 16px 0;">Confirm payment for completed jobs to add them to your history.</p>
-                  
-                  <div class="member-list" id="pending-earnings-list">
-                      <p style="text-align:center;color:#999;padding:20px;">Loading pending earnings...</p>
-                  </div>
-              </div>
-              
-              <div class="page-card">
-                  <h3 class="feed-title" style="margin-top: 0;">Transaction History</h3>
-                  <div class="search-row">
-                      <input id="transaction-search" class="search-input" placeholder="Search by Name, Flat No, or Phone..." />
-                  </div>
-                  <div class="member-list" id="transaction-list">
-                      <p style="text-align:center;color:#999;padding:20px;">Loading transactions...</p>
-                  </div>
-                  
-                  <p id="no-transactions-found" style="text-align: center; display: none; color: var(--muted); margin-top: 24px;">No transactions found matching your search.</p>
-
+                  <ul id="calendar-bookings" class="calendar-bookings" aria-live="polite">
+                      <li>Loading calendar…</li>
+                  </ul>
               </div>
           </div>
       </main>
@@ -481,31 +419,6 @@
             <div class="form-button-row">
                 <button class="btn-primary" id="confirm-schedule-btn">Confirm Booking</button>
                 <button class="btn-cancel modal-close-btn">Cancel</button>
-            </div>
-        </div>
-    </div>
-</div>
-
-<div id="bill-modal" class="modal-overlay">
-    <div class="modal-content">
-        <div class="modal-header">
-            <h3 class="modal-title">Generate Bill</h3>
-            <button class="icon-btn" onclick="closeBillModal()"><i data-lucide="x"></i></button>
-        </div>
-        <div class="modal-body">
-            <p>Send bill to: <strong id="bill-resident-name">Resident</strong></p>
-            <p style="color:#666;font-size:13px;">Service: <span id="bill-service-name"></span></p>
-            <div class="form-group" style="margin-top:15px;">
-                <label for="bill-description">Description</label>
-                <input type="text" id="bill-description" class="form-input" placeholder="e.g. Plumbing repair">
-            </div>
-            <div class="form-group">
-                <label for="bill-amount">Amount (in Rupees)</label>
-                <input type="number" id="bill-amount" class="form-input" placeholder="500" min="1" step="1">
-            </div>
-            <div class="form-button-row">
-                <button class="btn-primary" onclick="sendBill()">Send Bill</button>
-                <button class="btn-cancel" onclick="closeBillModal()">Cancel</button>
             </div>
         </div>
     </div>

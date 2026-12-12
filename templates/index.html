@@ -8,11 +8,13 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="Urvoic">
-    <link rel="apple-touch-icon" href="https://i.ibb.co/gMrgR5tG/1763226137808-modified.png">
-    <link rel="icon" type="image/png" href="https://i.ibb.co/gMrgR5tG/1763226137808-modified.png">
+    <link rel="apple-touch-icon" href="/static/urvoic-mark.png">
+    <link rel="icon" type="image/png" href="/static/urvoic-mark.png">
     <link rel="manifest" href="/static/manifest.json">
     <title>Urvoic - Community Platform</title>
     <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/dashboard-interactions.css">
+    <script src="/static/dashboard-interactions.js" defer></script>
 </head>
 
 <body>
@@ -65,7 +67,7 @@
         <header class="site-header">
             <div class="header-inner">
                 <a onclick="navigateToHome()" class="brand">
-                    <img src="https://i.ibb.co/gMrgR5tG/1763226137808-modified.png" alt="Urvoic Logo"
+                    <img src="/static/urvoic-mark.png" alt="Urvoic Logo"
                         class="brand-image" />
                     <span class="brand-name">Urvoic</span>
                 </a>
@@ -456,8 +458,8 @@
                     <div class="form-container">
                         <form id="residentSignInForm" class="login-form active"
                             onsubmit="handleLogin(event)">
-                            <div class="form-group"><label>Email or Phone Number</label><input type="text"
-                                    class="form-input" placeholder="Enter your email or phone" required></div>
+                            <div class="form-group"><label>Email or Username</label><input type="text" name="email" autocomplete="username"
+                                    class="form-input" placeholder="Enter your email or username" required></div>
                             <div class="form-group"><label>Password</label><input type="password" class="form-input"
                                     placeholder="••••••••" required></div>
                             <a onclick="showForgotPasswordModal()" class="forgot-pass-link">Forgot password?</a>
@@ -500,8 +502,8 @@
 
                         <form id="businessSignInForm" class="login-form"
                             onsubmit="handleLogin(event)">
-                            <div class="form-group"><label>Email or Phone Number</label><input type="text"
-                                    class="form-input" placeholder="Enter your email or phone" required></div>
+                            <div class="form-group"><label>Email or Username</label><input type="text" name="email" autocomplete="username"
+                                    class="form-input" placeholder="Enter your email or username" required></div>
                             <div class="form-group"><label>Password</label><input type="password" class="form-input"
                                     placeholder="••••••••" required></div>
                             <a onclick="showForgotPasswordModal()" class="forgot-pass-link">Forgot password?</a>
@@ -528,15 +530,7 @@
                             <div class="form-group"><label>Password</label><input type="password" class="form-input"
                                     placeholder="Create a password" required></div>
 
-                            <div class="form-group">
-                                <label>Select Societies (You can select multiple)</label>
-                                <div id="businessSocietyMultiSelect" class="society-multi-select">
-                                    <input type="text" class="form-input" id="businessSocietySearchInput" placeholder="Search societies...">
-                                    <div id="selectedSocietiesTags" class="selected-societies-tags"></div>
-                                    <div id="societyCheckboxList" class="society-checkbox-list"></div>
-                                </div>
-                            </div>
-
+                            <p>Your registration will be reviewed before society access is assigned.</p>
                             <div class="form-group"><label>Business Category</label><input type="text"
                                     class="form-input" placeholder="e.g., Electrician, Grocery, Cleaning..." required>
                             </div>
@@ -588,7 +582,7 @@
         <footer class="site-footer">
             <div class="footer-content container">
                 <div class="footer-top">
-                    <img src="https://i.ibb.co/gMrgR5tG/1763226137808-modified.png" alt="Urvoic Logo"
+                    <img src="/static/urvoic-mark.png" alt="Urvoic Logo"
                         class="footer-logo" />
                     <span class="footer-brand-name">Urvoic</span>
                 </div>
@@ -629,7 +623,7 @@
                 </div>
             </div>
         </footer>
-        <div id="demoModal" class="demo-modal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center;">
+        <div id="demoModal" class="demo-modal modal-overlay" role="dialog" aria-label="Urvoic demos" aria-modal="true" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center;">
             <div style="background: white; border-radius: 12px; padding: 30px; max-width: 500px; width: 90%; box-shadow: 0 10px 40px rgba(0,0,0,0.2);">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
                     <h2 style="margin: 0; color: #0b2f3a; font-size: 24px;">Demo Dashboards</h2>
@@ -650,12 +644,14 @@
     <script>
         function showDemoPopup() {
             const modal = document.getElementById('demoModal');
+            modal.classList.add('active');
             modal.style.display = 'flex';
             document.body.style.overflow = 'hidden';
         }
 
         function closeDemoPopup() {
             const modal = document.getElementById('demoModal');
+            modal.classList.remove('active');
             modal.style.display = 'none';
             document.body.style.overflow = 'auto';
         }

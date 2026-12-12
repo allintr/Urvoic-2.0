@@ -1,0 +1,85 @@
+#toastContainer {
+    position: fixed; inset: auto 20px 20px auto; z-index: 10000;
+    display: flex; flex-direction: column-reverse; align-items: stretch;
+    gap: 9px; width: min(360px, calc(100vw - 40px)); pointer-events: none;
+}
+#toastContainer .ui-toast {
+    position: static; inset: auto; width: auto; max-width: none; margin: 0;
+    transform: none; opacity: 1; pointer-events: auto; display: flex;
+    align-items: center; justify-content: space-between; gap: 16px;
+    padding: 13px 15px; border-radius: 12px; border: 1px solid #dce5e1;
+    border-left: 4px solid #087455; color: #18352c; background: #fff;
+    box-shadow: 0 8px 25px #123b2a24; line-height: 1.4;
+}
+#toastContainer .ui-toast.error { border-left-color: #b42318; }
+.ui-toast button, .photo-remove-btn { color: inherit; border: 0; background: transparent; cursor: pointer; }
+.photo-remove-btn { display: block; margin: 6px auto; color: #9d2525; text-decoration: underline; }
+.photo-remove-btn[hidden] { display: none; }
+.chat-brand-mark, .chat-person-avatar { border-radius: 50%; width: 36px; height: 36px; object-fit: cover; flex-shrink: 0; }
+.chat-person-avatar { width: 27px; height: 27px; }
+.chat-message .message-sender { display: flex; gap: 8px; align-items: center; }
+#chat-messages-container { background-color: #eef4ef; }
+#chat-messages-container .message-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+#chat-messages-container .sent .message-bubble { background: #d4f2dd; color: #18352c; }
+#chat-messages-container .received .message-bubble { background: #fff; }
+.content-photo { display: block; width: min(100%, 400px); max-height: 280px; object-fit: contain; border-radius: 10px; margin: 12px 0; }
+.notification-list .notification-item { padding: 12px 0; border-bottom: 1px solid #e5ebe8; }
+.notification-list button { margin-top: 6px; cursor: pointer; }
+.notification-list time { display: block; font-size: .8rem; color: #526960; }
+.visitor-request-heading { margin: 0 0 5px; }
+[data-ui-action]:focus-visible { outline: 2px solid #087455; outline-offset: 4px; }
+
+.activity-list .activity-timestamp { color: #526960; font-size: .78rem; display: inline-block; margin-inline-start: 8px; white-space: nowrap; }
+
+[data-announcement-trigger] { position: relative; }
+.announcement-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: #2563eb; flex: 0 0 auto; }
+.announcement-dot[hidden] { display: none; }
+[data-announcement-trigger] .announcement-dot { position: absolute; top: 5px; right: 5px; box-shadow: 0 0 0 2px #fff; }
+[data-announcement-feed] { display: grid; gap: 12px; }
+.notice-card { background: #fff; border: 1px solid #e0ebe6; border-radius: 14px; overflow: hidden; }
+.notice-card summary { display: flex; align-items: center; gap: 12px; padding: 16px 18px; cursor: pointer; }
+.notice-card summary::after { content: '›'; color: #526960; font-size: 1.3rem; line-height: 1; }
+.notice-card[open] summary::after { transform: rotate(90deg); }
+.notice-card strong { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.notice-card time { color: #526960; font-size: .8rem; }
+.notice-card p { margin: 0; padding: 4px 18px 17px; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+    .notice-card summary { padding-inline: 12px; gap: 8px; }
+    .notice-card time { max-width: 75px; }
+}
+
+.visitor-preapproval { display:grid; grid-template-columns:repeat(auto-fit,minmax(155px,1fr)); gap:12px; margin-block:14px 24px; align-items:end; }
+.visitor-preapproval label { display:grid; gap:5px; min-width:0; }
+.visitor-preapproval input { width:100%; box-sizing:border-box; padding:9px; border:1px solid #b8c9c0; border-radius:8px; font:inherit; }
+.guard-contact-card { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; background:white; padding:14px; border:1px solid #e0ebe6; border-radius:10px; }
+.guard-contact-card p { margin:0; }
+
+
+#bill-individual-field[hidden] { display: none; }
+.billing-panel { margin-block: 0 22px; }
+.billing-panel h2 { margin-block: 0 6px; font-size: 1.15rem; }
+.billing-panel p { color: #4a5e56; margin-block: 0 10px; }
+.billing-list { list-style: none; margin: 12px 0 0; padding: 0; }
+.billing-list li { padding: 12px 0; border-top: 1px solid #e0ebe6; overflow-wrap: anywhere; }
+.billing-list li p { margin-block: 4px; }
+.billing-list button { margin-top: 6px; }
+:where(.page-card, .dashboard-card, .billing-panel) :is(button, a, input, select):focus-visible {
+    outline: 2px solid #087455;
+    outline-offset: 3px;
+}
+
+.urvoic-dashboard { background: #f3f6f5; }
+.urvoic-dashboard .site-header { background: #102e24; border-bottom: 1px solid #254336; }
+.urvoic-dashboard .hero { background: #eaf3ee; border-bottom-color: #d4e3d9; }
+.urvoic-dashboard .page-card,
+.urvoic-dashboard .dashboard-card {
+    border: 1px solid #dbe6df;
+    border-radius: 14px;
+    box-shadow: 0 2px 8px #102e240a;
+}
+.urvoic-dashboard :is(.page-card, .dashboard-card) { color: #1b3028; }
+.urvoic-dashboard .page-main :is(h1, h2, h3) { line-height: 1.24; }
+@media (max-width: 520px) {
+    .urvoic-dashboard .page-card { padding: 15px; }
+    .urvoic-dashboard .dashboard-card { min-width: 0; }
+}

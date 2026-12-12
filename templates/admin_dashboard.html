@@ -4,13 +4,16 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Upavan Apartment - Admin Dashboard</title>
+    <title>{{ user.society_name or "Society" }} | Urvoic</title>
     <link rel="stylesheet" href="/static/admin_dashboard.css">
     <script src="https://unpkg.com/lucide@latest"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
     <script src="/static/admin_dashboard.js" defer></script>
+    <link rel="stylesheet" href="/static/dashboard-interactions.css">
+    <script src="/static/dashboard-interactions.js" defer></script>
+    <link rel="icon" href="/static/urvoic-mark.png">
+    <script src="https://checkout.razorpay.com/v1/checkout.js" defer></script>
 </head>
-<body>
+<body class="urvoic-dashboard">
 <script>
     window.currentUserId = {{ current_user_id|tojson }};
 </script>
@@ -63,7 +66,7 @@
   <header class="site-header">
     <div class="header-inner">
       <a class="brand" onclick="showAdminDashboardPage()" style="text-decoration:none;">
-        <img src="https://i.ibb.co/gMrgR5tG/1763226137808-modified.png" alt="Urvoic Logo" class="brand-image" />
+        <img src="/static/urvoic-mark.png" alt="Urvoic Logo" class="brand-image" />
         <span class="brand-name">Urvoic</span>
       </a>
       <div class="header-actions">
@@ -145,8 +148,8 @@
       
       <section class="promo-banner">
         <div class="container banner-inner">
-          <div class="banner-text"><h4 class="banner-title">Control Local Business Listings</h4><p class="banner-sub">Approve, deny, and manage vendors serving Apartment/Society.</p></div>
-          <div class="banner-action"><button class="btn-primary" onclick="showManageMembersPage('services')">Manage Businesses</button></div>
+          <div class="banner-text"><h4 class="banner-title">Local Business Directory</h4><p class="banner-sub">View approved service providers for your society.</p></div>
+          <div class="banner-action"><button class="btn-primary" onclick="showManageMembersPage('services')">View Businesses</button></div>
         </div>
       </section>
       
@@ -307,54 +310,9 @@
             </div>
             
             <div class="page-card">
-                <div class="form-toggle" id="visitorToggle">
-                    <button type="button" class="toggle-btn active" data-target="pre-approve-form">Pre-Approve Visitor</button>
-                    <button type="button" class="toggle-btn" data-target="pending-requests-list">Pending Requests <span id="admin-pending-visitor-count">(0)</span></button>
-                </div>
-                
-                <div id="pre-approve-form" class="visitor-form-content active">
-                    <form id="admin-visitor-form">
-                        <div class="form-group">
-                            <label for="visitor-name">Visitor Name</label>
-                            <input type="text" id="visitor-name" class="form-input" placeholder="e.g., Rohan Sharma" required>
-                        </div>
-                        <div class="form-group">
-                            <label for="visitor-flat-admin">Flat No.</label>
-                            <input type="text" id="visitor-flat-admin" class="form-input" placeholder="e.g., A-101" required>
-                        </div>
-                        <div class="form-group">
-                            <label for="visitor-type">Visitor Type</label>
-                            <select id="visitor-type" class="form-input" required>
-                                <option value="">Select a type...</option>
-                                <option value="guest">Guest</option>
-                                <option value="delivery">Delivery</option>
-                                <option value="service">Service (Electrician, etc.)</option>
-                            </select>
-                        </div>
-                        <div class="form-grid-2" style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
-                            <div class="form-group">
-                                <label for="visitor-date">Expected Date</label>
-                                <input type="date" id="visitor-date" class="form-input" required>
-                            </div>
-                            <div class="form-group">
-                                <label for="visitor-time">Expected Time</label>
-                                <input type="time" id="visitor-time" class="form-input" required>
-                            </div>
-                        </div>
-                        <div style="display: flex; gap: 12px;">
-                            <button type="submit" class="form-submit-btn" style="flex: 1;">Pre-Approve Entry</button>
-                            <button type="button" class="form-submit-btn" style="background: var(--blue); flex: 1;" onclick="generateAdminVisitorQR()"><i data-lucide="qr-code" style="width: 18px; height: 18px; margin-right: 8px;"></i>Generate QR</button>
-                        </div>
-                    </form>
-                    <div id="admin-qr-container" style="margin-top: 20px; display: none; text-align: center;">
-                        <h4>Visitor QR Code</h4>
-                        <div id="admin-qr-code" style="display: inline-block; padding: 20px; background: white; border-radius: 8px;"></div>
-                        <p style="font-size: 12px; color: var(--muted); margin-top: 10px;">Share this QR code with the visitor</p>
-                        <button type="button" class="btn-primary" style="margin-top: 12px;" onclick="downloadAdminQRCode()">Download QR Code</button>
-                    </div>
-                </div>
-                
-                <div id="pending-requests-list" class="visitor-form-content">
+                <h3 class="visitor-request-heading">Pending visitor requests</h3>
+                  <p>Requests appear after a guard registers a visitor at the gate.</p>
+                  <div id="pending-requests-list" class="visitor-form-content active">
                     <div id="pending-visitor-entries">
                         <p style="text-align:center;color:#999;padding:20px;">Loading pending visitors...</p>
                     </div>
@@ -407,27 +365,33 @@
             </div>
             <section class="dashboard-section" style="padding: 0 0 24px 0; background: none;">
                 <div class="dashboard-grid" style="max-width: 1100px; padding: 0; grid-template-columns: 1fr 1fr;">
-                    <div class="dashboard-card"><div class="dashboard-icon"><p class="dashboard-value" id="payments-collected-total">₹0</p><div class="icon-bg bg-green-light"><i data-lucide="wallet" class="text-green" width="24" height="24"></i></div></div><p class="dashboard-title">Collected (Nov)</p></div>
-                    <div class="dashboard-card"><div class="dashboard-icon"><p class="dashboard-value" id="payments-pending-total">₹0</p><div class="icon-bg bg-red-light"><i data-lucide="alert-circle" class="text-red" width="24" height="24"></i></div></div><p class="dashboard-title">Pending (Nov)</p></div>
+                    <div class="dashboard-card"><div class="dashboard-icon"><p class="dashboard-value" id="payments-collected-total">₹0</p><div class="icon-bg bg-green-light"><i data-lucide="wallet" class="text-green" width="24" height="24"></i></div></div><p class="dashboard-title">Collected</p></div>
+                    <div class="dashboard-card"><div class="dashboard-icon"><p class="dashboard-value" id="payments-pending-total">₹0</p><div class="icon-bg bg-red-light"><i data-lucide="alert-circle" class="text-red" width="24" height="24"></i></div></div><p class="dashboard-title">Outstanding</p></div>
                 </div>
             </section>
             <div style="margin-bottom: 20px;">
                 <button class="form-submit-btn" onclick="openCreateBillModal()" style="display: inline-flex; align-items: center; gap: 8px;">
                     <i data-lucide="plus-circle" style="width: 18px; height: 18px;"></i>
-                    Create Bill for All Residents
+                    Create a resident bill
                 </button>
             </div>
+            <section class="page-card billing-panel" aria-labelledby="platform-bills-heading">
+                <h2 id="platform-bills-heading">Platform bills</h2>
+                <p>Charges issued to your account by Urvoic.</p>
+                <div id="admin-platform-bills" aria-live="polite"></div>
+            </section>
             <div id="payment-summary-list-container">
-                <h2 class="feed-title">Payment Overview for November 2025</h2>
+                <h2 class="feed-title">Resident bills</h2>
                 <div class="member-list" id="payment-summary-list">
                     <p style="text-align:center;color:#999;padding:20px;">Loading payments...</p>
                 </div>
             </div>
             <div id="payment-detail-view" class="page-card" style="display: none; border-left: 4px solid var(--brand); margin-top: 20px;">
                 <h3 id="payment-detail-title" style="margin-top: 0;">Payment Details</h3>
+                <a id="detail-attachment" target="_blank" rel="noopener" hidden>View bill attachment</a>
                 <ul class="profile-details-list">
                     <li class="profile-detail-item"><div class="profile-detail-info"><span class="profile-detail-label">Flat</span><span id="detail-flat" class="profile-detail-value">--</span></div><div class="profile-detail-info"><span class="profile-detail-label">Resident</span><span id="detail-resident" class="profile-detail-value">--</span></div></li>
-                    <li class="profile-detail-item"><div class="profile-detail-info"><span class="profile-detail-label">Amount</span><span id="detail-amount" class="profile-detail-value">--</span></div><div class="profile-detail-info"><span class="profile-detail-label">Month</span><span id="detail-month" class="profile-detail-value">--</span></div></li>
+                    <li class="profile-detail-item"><div class="profile-detail-info"><span class="profile-detail-label">Amount</span><span id="detail-amount" class="profile-detail-value">--</span></div><div class="profile-detail-info"><span class="profile-detail-label">Due date</span><span id="detail-month" class="profile-detail-value">--</span></div></li>
                     <li class="profile-detail-item"><div class="profile-detail-info"><span class="profile-detail-label">Status</span><span id="detail-status" class="profile-detail-value">--</span></div><div class="profile-detail-info"><span class="profile-detail-label">Date Paid</span><span id="detail-date" class="profile-detail-value">--</span></div></li>
                 </ul>
                 <div class="form-button-row" style="margin-top: 20px;">
@@ -512,6 +476,7 @@
                       <button type="button" class="profile-edit-btn" onclick="document.getElementById('admin-photo-input').click()">
                           <i data-lucide="camera"></i>
                       </button>
+                    <button type="button" class="photo-remove-btn" data-remove-profile-photo aria-label="Remove profile photo">Remove photo</button>
                   </div>
                   <div class="profile-bio-container" data-field-name="Bio">
                       <div class="profile-bio-display">
@@ -661,8 +626,19 @@
 
 <div id="create-bill-modal" class="modal-overlay">
     <div class="modal-content" style="max-width: 500px;">
-        <h3 style="margin-top: 0;">Create Bill for All Residents</h3>
+        <h3 style="margin-top: 0;">Create a resident bill</h3>
         <form id="create-bill-form">
+            <div class="form-group">
+                <label for="bill-audience">Bill recipient</label>
+                <select id="bill-audience" class="form-input">
+                    <option value="all">All active residents</option>
+                    <option value="individual">One resident</option>
+                </select>
+            </div>
+            <div class="form-group" id="bill-individual-field" hidden>
+                <label for="bill-recipient">Resident and flat</label>
+                <select id="bill-recipient" class="form-input"><option value="">Select a resident</option></select>
+            </div>
             <div class="form-group">
                 <label for="bill-title">Bill Title *</label>
                 <input type="text" id="bill-title" class="form-input" placeholder="e.g., Monthly Maintenance - December 2024" required>
@@ -686,7 +662,7 @@
             <div class="form-button-row">
                 <button type="submit" class="form-submit-btn" id="submit-bill-btn">
                     <i data-lucide="send" style="width: 16px; height: 16px; margin-right: 8px;"></i>
-                    Send Bill to All Residents
+                    Send bill
                 </button>
                 <button type="button" class="btn-cancel" onclick="closeCreateBillModal()">Cancel</button>
             </div>

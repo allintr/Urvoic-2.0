@@ -11,3 +11,5 @@ oauthlib
 requests
 flask-socketio
 boto3
+
+simple-websocket

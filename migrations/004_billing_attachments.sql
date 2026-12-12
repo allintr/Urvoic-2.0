@@ -1,0 +1,6 @@
+BEGIN;
+CREATE TABLE IF NOT EXISTS bill_attachment (id SERIAL PRIMARY KEY, photo TEXT NOT NULL);
+ALTER TABLE bill_attachment ENABLE ROW LEVEL SECURITY;
+ALTER TABLE payment ADD COLUMN IF NOT EXISTS attachment_id INTEGER REFERENCES bill_attachment(id);
+INSERT INTO urvoic_schema_migration(version) VALUES (4) ON CONFLICT DO NOTHING;
+COMMIT;

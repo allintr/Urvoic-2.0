@@ -1,11 +1,22 @@
 import os
+import base64
+from io import BytesIO
+from PIL import Image
+from sqlalchemy.exc import IntegrityError
+from botocore.exceptions import EndpointConnectionError
+import hashlib
+import hmac
+from unittest.mock import Mock, patch
 import sys
 import tempfile
 import unittest
 
-# Force isolated temp SQLite database before importing app
+# Force isolated temp SQLite database before importing app (prevent touching Supabase)
 _tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
 _tmp_db.close()
+for _k in ("user", "password", "host", "port", "DB_PORT", "dbname",
+           "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET_NAME"):
+    os.environ[_k] = ""
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp_db.name}"
 os.environ["SECRET_KEY"] = "test-secret-key-for-unit-tests-only"
 
@@ -23,6 +34,7 @@ from app import (
     ChatGroup,
     ChatMessage,
     Payment,
+    ActivityLog,
 )
 
 
@@ -256,9 +268,9 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
         resp = client.post(f"/api/admin/approve-user/{self.ids['pending_b']}")
         self.assertEqual(resp.status_code, 404)
 
-        # Admin A cannot fetch QR code of Beta Society visitor
-        resp_qr = client.get(f"/api/visitor-log/{self.ids['visitor_b']}/qr-code-base64")
-        self.assertEqual(resp_qr.status_code, 404)
+        # Admin A's visitor history contains only Alpha Society arrivals.
+        history = client.get('/api/visitor-logs/history').get_json()['visitors']
+        self.assertNotIn(self.ids['visitor_b'], {item['id'] for item in history})
 
         # Resident A cannot upvote/comment on Beta Society request
         client_res = app.test_client()
@@ -294,45 +306,29 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
         r1 = client.post(f"/api/guard/visitor-checkin/{self.ids['visitor_a']}")
         self.assertEqual(r1.status_code, 200)
         r2 = client.post(f"/api/guard/visitor-checkout/{self.ids['visitor_a']}")
-        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(r2.status_code, 410)
 
-    def test_pre_approve_without_phone_and_reviews_and_send_bill(self):
-        client_res = app.test_client()
-        self.login_as(client_res, "res_a@test.com")
+    def test_review_photo_and_business_payments_retired(self):
+        resident = app.test_client()
+        self.login_as(resident, 'res_a@test.com')
+        output = BytesIO()
+        Image.new('RGB', (24, 24)).save(output, format='PNG')
+        photo = 'data:image/png;base64,' + base64.b64encode(output.getvalue()).decode()
+        targets = resident.get('/api/reviews/targets').get_json()['targets']
+        self.assertIn(self.ids['guard_a'], {item['id'] for item in targets if item['category'] == 'guard'})
+        result = resident.post('/api/reviews', json={
+            'target_id': self.ids['biz'], 'rating': 5, 'review_text': 'Great work', 'photo': photo,
+        })
+        self.assertEqual(result.status_code, 200)
+        review = resident.get('/api/reviews').get_json()['reviews'][0]
+        image = resident.get(review['photo_url'])
+        self.assertEqual(image.mimetype, 'image/jpeg')
+        business = app.test_client()
+        self.login_as(business, 'biz@test.com')
+        self.assertEqual(business.get('/api/reviews').get_json()['reviews'][0]['reviewer_name'], 'Resident A')
+        self.assertEqual(business.get('/api/payments').status_code, 403)
+        self.assertEqual(business.post('/api/business/send-bill', json={}).status_code, 404)
 
-        # Pre-approve without visitor_phone
-        r_pre = client_res.post(
-            "/api/visitor-log/pre-approve",
-            json={"visitor_name": "Courier", "purpose": "delivery"},
-        )
-        self.assertEqual(r_pre.status_code, 200)
-
-        # Review BusinessSociety-linked business
-        r_rev = client_res.post(
-            "/api/reviews",
-            json={"business_id": self.ids["biz"], "rating": 5, "review_text": "Great work"},
-        )
-        self.assertEqual(r_rev.status_code, 200)
-
-        client_biz = app.test_client()
-        self.login_as(client_biz, "biz@test.com")
-        r_get_rev = client_biz.get("/api/reviews")
-        self.assertEqual(r_get_rev.status_code, 200)
-        reviews = r_get_rev.get_json()["reviews"]
-        self.assertEqual(len(reviews), 1)
-        self.assertEqual(reviews[0]["reviewer_name"], "Resident A")
-
-        # Business send bill works cleanly
-        r_bill = client_biz.post(
-            "/api/business/send-bill",
-            json={"resident_id": self.ids["res_a"], "description": "Pipe repair", "amount": 500},
-        )
-        self.assertEqual(r_bill.status_code, 200)
-        with app.app_context():
-            p = Payment.query.get(r_bill.get_json()["payment_id"])
-            self.assertEqual(p.payer_id, self.ids["res_a"])
-            self.assertEqual(p.payee_id, self.ids["biz"])
-            self.assertEqual(p.amount, 500.0)
 
     def test_socketio_auth_and_chat_send_message(self):
         # Unauthenticated socket client cannot join or send messages
@@ -364,6 +360,330 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
             self.assertEqual(len(msgs), 1)
             self.assertEqual(msgs[0].message, "Hello neighbors!")
         sock_a.disconnect()
+
+
+    def test_login_validation_and_api_session_format(self):
+        client = app.test_client()
+        self.assertEqual(client.post('/api/login', json={}).status_code, 400)
+        response = client.get('/api/current-user')
+        self.assertEqual(response.status_code, 401)
+        self.assertTrue(response.is_json)
+
+    def test_registered_society_name_is_unique(self):
+        client = app.test_client()
+        payload = {
+            'admin_email': 'owner@test.com', 'admin_name': 'Owner', 'admin_phone': '1234567890',
+            'admin_flat_number': 'a-1', 'society_name': 'New Society', 'address': '1 Test Road',
+            'city_state_pincode': 'Pune Maharashtra 411001', 'total_blocks': 1,
+            'total_flats': 10, 'password': 'password123',
+        }
+        self.assertEqual(client.post('/api/register-society', json=payload).status_code, 200)
+        with app.app_context():
+            society = Society.query.filter_by(name='New Society').one()
+            owner = User.query.filter_by(email=payload['admin_email']).one()
+            self.assertEqual(owner.society_id, society.id)
+        payload.update(admin_email='another@test.com', society_name=' new society ')
+        self.assertEqual(client.post('/api/register-society', json=payload).status_code, 409)
+
+    def test_guard_registration_resident_permission_and_checkout(self):
+        resident = app.test_client()
+        self.login_as(resident, 'res_a@test.com')
+        self.assertEqual(resident.post('/api/visitor-log/pre-approve', json={'visitor_name': 'Guest'}).status_code, 400)
+        guard = app.test_client()
+        self.login_as(guard, 'guard_a@test.com')
+        result = guard.post('/api/visitor-log', json={
+            'visitor_name': 'Guest', 'visitor_phone': '1111111111', 'flat_number': 'a-102'
+        })
+        self.assertEqual(result.status_code, 200)
+        visitor_id = result.get_json()['visitor_id']
+        own_visits = resident.get('/api/visitor-log').get_json()['visitors']
+        self.assertIn(visitor_id, {item['id'] for item in own_visits})
+        self.assertEqual(guard.post(f'/api/guard/visitor-checkin/{visitor_id}').status_code, 409)
+        self.assertEqual(resident.post(f'/api/visitor-log/{visitor_id}/permission', json={'action': 'allow'}).status_code, 200)
+        self.assertEqual(guard.post(f'/api/guard/visitor-checkin/{visitor_id}').status_code, 200)
+        self.assertEqual(guard.post(f'/api/guard/visitor-checkout/{visitor_id}').status_code, 410)
+
+
+    def test_society_bill_recipients_and_gateway_confirmation(self):
+        admin = app.test_client()
+        self.login_as(admin, 'admin_a@test.com')
+        response = admin.post('/api/admin/create-bill', json={
+            'title': 'Maintenance', 'amount': '450.50', 'due_date': '2027-01-01',
+        })
+        self.assertEqual(response.status_code, 200)
+        with app.app_context():
+            bills = Payment.query.filter_by(payment_type='society_bill').all()
+            self.assertEqual({bill.payer_id for bill in bills}, {self.ids['res_a']})
+            payment_id = next(bill.id for bill in bills if bill.payer_id == self.ids['res_a'])
+        resident = app.test_client()
+        self.login_as(resident, 'res_a@test.com')
+        self.assertEqual(resident.post(f'/api/payments/{payment_id}/pay').status_code, 409)
+        with patch.dict(os.environ, {'RAZORPAY_KEY_ID': 'rzp_test_fixture', 'RAZORPAY_KEY_SECRET': 'fixture',
+                                    'RAZORPAY_SOCIETIES': 'Alpha Society'}):
+            with patch('app.razorpay_request', return_value={'id': 'order_fixture'}) as gateway:
+                order = resident.post(f'/api/payments/{payment_id}/pay')
+                self.assertEqual(order.status_code, 200)
+                self.assertEqual(order.get_json()['amount'], 45050)
+                resident.post(f'/api/payments/{payment_id}/pay')
+                self.assertEqual(gateway.call_count, 1)
+            with app.app_context():
+                self.assertEqual(db.session.get(Payment, payment_id).status, 'pending')
+            captured = {'id': 'pay_fixture', 'order_id': 'order_fixture', 'amount': 45050,
+                        'currency': 'INR', 'status': 'captured', 'amount_refunded': 0}
+            signature = hmac.new(b'fixture', b'order_fixture|pay_fixture', hashlib.sha256).hexdigest()
+            with patch('app.razorpay_request', return_value=captured):
+                verification = resident.post(f'/api/payments/{payment_id}/verify', json={
+                    'razorpay_payment_id': 'pay_fixture', 'razorpay_signature': signature,
+                })
+                self.assertEqual(verification.status_code, 200)
+        with app.app_context():
+            self.assertEqual(db.session.get(Payment, payment_id).status, 'paid')
+
+    def test_individual_bills_and_platform_bills_stay_with_the_recipient(self):
+        with app.app_context():
+            accounts = [
+                User(email='other@test.com', full_name='Other resident', user_type='resident', role='resident',
+                     society_name='Alpha Society', flat_number='A-103', phone='', is_approved=True),
+                User(email='beta-admin@test.com', full_name='Beta Admin', user_type='resident', role='admin',
+                     society_name='Beta Society', phone='', is_approved=True),
+                User(email='operator@test.com', full_name='Operator', user_type='super_admin', role='super_admin',
+                     phone='', is_approved=True),
+            ]
+            for account in accounts:
+                account.set_password('pass123')
+            db.session.add_all(accounts)
+            db.session.commit()
+            other_id, beta_admin_id, _ = [account.id for account in accounts]
+
+        admin, beta_admin, resident, operator = [app.test_client() for _ in range(4)]
+        for client, email in ((admin, 'admin_a@test.com'), (beta_admin, 'beta-admin@test.com'),
+                              (resident, 'res_a@test.com'), (operator, 'admin')):
+            self.login_as(client, email)
+        data = {'title': 'Repair charge', 'amount': '789.50', 'due_date': '2027-01-15'}
+        roster = admin.get('/api/admin/bill-recipients').get_json()['residents']
+        self.assertEqual({item['id'] for item in roster}, {other_id, self.ids['res_a']})
+        self.assertEqual(admin.post('/api/admin/create-bill', json={**data, 'recipient_id': self.ids['res_b']}).status_code, 404)
+        output = BytesIO()
+        Image.new('RGB', (24, 24)).save(output, format='PNG')
+        photo = 'data:image/png;base64,' + base64.b64encode(output.getvalue()).decode()
+        bill_payload = {**data, 'recipient_id': other_id, 'photo': photo}
+        self.assertEqual(admin.post('/api/admin/create-bill', json=bill_payload).get_json()['bills_created'], 1)
+        self.assertEqual(resident.get('/api/payments').get_json()['payments'], [])
+        other = app.test_client()
+        self.login_as(other, 'other@test.com')
+        photo_url = other.get('/api/payments').get_json()['payments'][0]['photo_url']
+        self.assertEqual(other.get(photo_url).status_code, 200)
+        self.assertEqual(resident.get(photo_url).status_code, 404)
+
+        self.assertEqual(admin.post('/api/platform-bills', json=data).status_code, 403)
+        self.assertEqual(resident.get('/api/platform-bills').status_code, 403)
+        directory = operator.get('/api/super-admin/overview').get_json()['society_admins']
+        self.assertEqual({item['id'] for item in directory}, {self.ids['admin_a'], beta_admin_id})
+        result = operator.post('/api/platform-bills', json={**data, 'recipient_id': self.ids['admin_a']})
+        self.assertEqual(result.status_code, 201)
+        payment_id = result.get_json()['payment_id']
+        self.assertEqual([bill['id'] for bill in admin.get('/api/platform-bills').get_json()['bills']], [payment_id])
+        self.assertEqual(beta_admin.get('/api/platform-bills').get_json()['bills'], [])
+        self.assertNotIn(payment_id, [bill['id'] for bill in admin.get('/api/payments').get_json()['payments']])
+        endpoint = f'/api/platform-bills/{payment_id}/record-payment'
+        self.assertEqual(admin.post(endpoint, json={'method': 'upi'}).status_code, 403)
+        self.assertEqual(operator.post(endpoint, json={'method': 'bank_transfer'}).status_code, 200)
+        bill = admin.get('/api/platform-bills').get_json()['bills'][0]
+        self.assertEqual((bill['status'], bill['method']), ('paid', 'bank_transfer'))
+
+    def test_profile_photo_can_be_changed_removed_and_chat_avatar_updates(self):
+        resident = app.test_client()
+        self.login_as(resident, 'res_a@test.com')
+        self.assertEqual(resident.put('/api/profile', json={'field': 'bio', 'value': 'Fixture bio'}).status_code, 200)
+        self.assertEqual(resident.get('/api/current-user').get_json()['user']['bio'], 'Fixture bio')
+        output = BytesIO()
+        Image.new('RGB', (24, 24)).save(output, format='PNG')
+        photo = 'data:image/png;base64,' + base64.b64encode(output.getvalue()).decode()
+        self.assertEqual(resident.post('/api/profile/photo', json={'photo': photo}).status_code, 200)
+        group = self.ids['group_a']
+        self.assertEqual(resident.post(f'/api/chat-groups/{group}/send', json={'message': 'Hello!'}).status_code, 200)
+        item = resident.get(f'/api/chat-groups/{group}/messages').get_json()['messages'][-1]
+        self.assertTrue(item['created_at'].endswith('+00:00'))
+        self.assertEqual(resident.get(item['avatar_url']).mimetype, 'image/jpeg')
+        self.assertEqual(resident.delete('/api/profile/photo').status_code, 200)
+        self.assertIsNone(resident.get('/api/current-user').get_json()['user']['profile_photo'])
+        self.assertEqual(resident.get(item['avatar_url']).status_code, 404)
+
+
+    def test_r2_profile_photo_uses_shared_bucket_without_exposing_object_key(self):
+        resident = app.test_client()
+        self.login_as(resident, 'res_a@test.com')
+        image = BytesIO()
+        Image.new('RGB', (24, 24)).save(image, format='PNG')
+        photo = 'data:image/png;base64,' + base64.b64encode(image.getvalue()).decode()
+        bucket = 'findyourole-staging-resumes'
+        from media_storage import _encryption_headers
+        with patch.dict(os.environ, {'SECRET_KEY': 'test-server-secret'}, clear=True):
+            derived = _encryption_headers()
+            self.assertEqual(derived['SSECustomerAlgorithm'], 'AES256')
+            self.assertEqual(derived['SSECustomerKey'],
+                             hmac.digest(b'test-server-secret', b'urvoic-r2-sse-c-v1', 'sha256'))
+        storage = Mock()
+        key_bytes = bytes(range(32))
+        encryption_env = {'R2_MEDIA_ENCRYPTION_KEY': base64.b64encode(key_bytes).decode()}
+        with patch('media_storage._bucket', return_value=(storage, bucket)), patch.dict(os.environ, encryption_env):
+            with patch.dict(os.environ, {'R2_MEDIA_ENCRYPTION_KEY': ''}):
+                self.assertEqual(resident.post('/api/profile/photo', json={'photo': photo}).status_code, 503)
+                storage.put_object.assert_not_called()
+            uploaded = resident.post('/api/profile/photo', json={'photo': photo})
+            self.assertEqual(uploaded.status_code, 200)
+            self.assertEqual(uploaded.json['photo_url'], '/api/profile/photo')
+            stored_object = storage.put_object.call_args.kwargs
+            key = stored_object['Key']
+            self.assertEqual(stored_object['Bucket'], bucket)
+            self.assertEqual(stored_object['SSECustomerAlgorithm'], 'AES256')
+            self.assertEqual(stored_object['SSECustomerKey'], key_bytes)
+            self.assertRegex(key, r'^urvoic/media/[a-f0-9]{32}[.]jpg$')
+            storage.get_object.return_value = {'Body': BytesIO(stored_object['Body'])}
+
+            self.assertNotEqual(app.test_client().get('/api/profile/photo').status_code, 200)
+            storage.get_object.assert_not_called()
+            photo_response = resident.get('/api/profile/photo')
+            self.assertEqual(photo_response.data, stored_object['Body'])
+            storage.get_object.assert_called_once_with(
+                Bucket=bucket, Key=key, SSECustomerAlgorithm='AES256', SSECustomerKey=key_bytes,
+            )
+            self.assertIn('no-store', photo_response.headers['Cache-Control'])
+            self.assertEqual(resident.get('/api/current-user').json['user']['profile_photo'],
+                             '/api/profile/photo')
+
+            storage.put_object.side_effect = EndpointConnectionError(endpoint_url='https://r2.example.test')
+            self.assertEqual(resident.post('/api/profile/photo', json={'photo': photo}).status_code, 503)
+            with app.app_context():
+                self.assertEqual(db.session.get(User, self.ids['res_a']).profile_photo, f'r2:{key}')
+            self.assertEqual(resident.delete('/api/profile/photo').status_code, 200)
+            storage.delete_object.assert_called_once_with(Bucket=bucket, Key=key)
+            self.assertEqual(resident.get('/api/profile/photo').status_code, 404)
+
+    def test_business_membership_is_managed_by_super_admin(self):
+        business = app.test_client()
+        self.assertEqual(business.post('/api/signup', json={
+            'email': 'provider@test.com', 'password': 'password123', 'full_name': 'Provider',
+            'phone': '1234567890', 'user_type': 'business', 'societies': ['Alpha Society'],
+        }).status_code, 200)
+        self.assertEqual(business.get('/api/business/societies').get_json()['societies'], [])
+        admin = app.test_client()
+        self.login_as(admin, 'admin_a@test.com')
+        self.assertEqual(admin.get('/api/admin/approval-requests').get_json()['requests'], [])
+        self.assertEqual(admin.get('/api/super-admin/overview').status_code, 403)
+        runner = app.test_cli_runner()
+        args = ['create-super-admin', 'super@test.com']
+        password = 'test-platform-password-only'
+        weak = runner.invoke(args=args, input='too-short\ntoo-short\n')
+        self.assertNotEqual(weak.exit_code, 0)
+        result = runner.invoke(args=args, input=f'{password}\n{password}\n')
+        self.assertEqual(result.exit_code, 0, result.output)
+        duplicate = runner.invoke(args=['create-super-admin', 'another@test.com'])
+        self.assertIn('already exists', duplicate.output)
+        platform = app.test_client()
+        self.assertEqual(platform.post('/api/login', json={
+            'email': 'super@test.com', 'password': password,
+        }).status_code, 401)
+        login = platform.post('/api/login', json={'email': 'admin', 'password': password})
+        self.assertEqual(login.status_code, 200)
+        self.assertEqual(login.get_json()['redirect_url'], '/dashboard/super-admin')
+        self.assertEqual(platform.get('/dashboard/super-admin').status_code, 200)
+        pending = platform.get('/api/super-admin/overview').get_json()['requests']
+        request_id = pending[0]['id']
+        self.assertEqual(admin.post('/api/admin/approve-join-request', json={'request_id': request_id}).status_code, 404)
+        self.assertEqual(pending[0]['society'], '')
+        with app.app_context():
+            society_id = Society.query.filter_by(name='Alpha Society').one().id
+        self.assertEqual(platform.post(f'/api/super-admin/business-requests/{request_id}',
+                                      json={'action': 'approve', 'society_ids': [society_id]}).status_code, 200)
+        self.assertEqual(len(business.get('/api/business/societies').get_json()['societies']), 1)
+
+        with app.app_context():
+            db.session.add(User(email='second@test.com', full_name='Second', phone='',
+                                user_type='super_admin', role='super_admin', password_hash='unused'))
+            with self.assertRaises(IntegrityError):
+                db.session.flush()
+            db.session.rollback()
+
+        new_password = 'rotated-platform-test-password'
+        rotated = runner.invoke(args=[*args, '--reset-password'], input=f'{new_password}\n{new_password}\n')
+        self.assertEqual(rotated.exit_code, 0, rotated.output)
+        fresh = app.test_client()
+        self.assertEqual(fresh.post('/api/login', json={'email': 'admin', 'password': password}).status_code, 401)
+        self.assertEqual(fresh.post('/api/login', json={'email': 'admin', 'password': new_password}).status_code, 200)
+
+    def test_admin_recent_activity_only_shows_own_events(self):
+        with app.app_context():
+            db.session.add_all([
+                ActivityLog(action='Admin item', user_id=self.ids['admin_a'], society_name='Alpha Society'),
+                ActivityLog(action='Resident item', user_id=self.ids['res_a'], society_name='Alpha Society'),
+            ])
+            db.session.commit()
+        client = app.test_client()
+        self.login_as(client, 'admin_a@test.com')
+        for url in ('/api/activity-logs', '/api/admin/activity-log'):
+            events = client.get(url).get_json()['activities']
+            self.assertEqual([event['action'] for event in events], ['Admin item'])
+            self.assertTrue(events[0]['created_at'].endswith('+00:00'))
+
+
+    def test_announcements_stay_visible_with_individual_read_receipts(self):
+        admin = app.test_client()
+        self.login_as(admin, 'admin_a@test.com')
+        notice = admin.post('/api/announcements', json={'title': 'Water supply', 'content': 'Starts at 9 am'})
+        self.assertEqual(notice.status_code, 200)
+        notice_id = notice.get_json()['announcement_id']
+        resident = app.test_client()
+        self.login_as(resident, 'res_a@test.com')
+        guard = app.test_client()
+        self.login_as(guard, 'guard_a@test.com')
+        for recipient in (resident, guard):
+            self.assertEqual(recipient.get('/api/announcements/unread').get_json()['unread_count'], 1)
+            self.assertTrue(recipient.get('/api/announcements').get_json()['announcements'][0]['unread'])
+        route = f'/api/announcements/{notice_id}/seen'
+        for _ in range(2):
+            self.assertEqual(resident.post(route).get_json()['unread_count'], 0)
+        after = resident.get('/api/announcements').get_json()['announcements']
+        self.assertEqual(after[0]['title'], 'Water supply')
+        self.assertFalse(after[0]['unread'])
+        self.assertEqual(guard.get('/api/announcements/unread').get_json()['unread_count'], 1)
+        other = app.test_client()
+        self.login_as(other, 'res_b@test.com')
+        self.assertEqual(other.post(route).status_code, 404)
+        self.assertEqual(guard.post(route).get_json()['unread_count'], 0)
+
+
+    def test_resident_preapproval_appears_for_local_guard(self):
+        from app import society_today
+        resident = app.test_client()
+        self.login_as(resident, 'res_a@test.com')
+        response = resident.post('/api/visitor-log/pre-approve', json={
+            'visitor_name': 'Courier', 'purpose': 'Delivery', 'expected_date': society_today(),
+            'expected_time': '13:30',
+        })
+        self.assertEqual(response.status_code, 200)
+        guard = app.test_client()
+        self.login_as(guard, 'guard_a@test.com')
+        dashboard = guard.get('/dashboard/guard').get_data(as_text=True)
+        self.assertNotIn('showMaintVisitorsPage', dashboard)
+        visitors = guard.get('/api/visitors/expected').get_json()['visitors']
+        visitor = next(item for item in visitors if item['id'] == response.get_json()['visitor_id'])
+        self.assertTrue(visitor['is_pre_approved'])
+        self.assertEqual(visitor['expected_time'], '13:30')
+        self.assertEqual(guard.post('/api/visitors/mark-entry', json={'visitor_id': visitor['id']}).status_code, 200)
+
+    def test_gate_changes_notify_each_local_member_once(self):
+        guard = app.test_client()
+        self.login_as(guard, 'guard_a@test.com')
+        gate = guard.get('/api/gates').get_json()['gates'][0]
+        state = 'open' if gate['status'] == 'closed' else 'closed'
+        for _ in range(2):
+            self.assertEqual(guard.post(f"/api/gates/{gate['id']}/status", json={'status': state}).status_code, 200)
+        for email, count in (('res_a@test.com', 1), ('guard_a@test.com', 1), ('admin_a@test.com', 1), ('res_b@test.com', 0)):
+            client = app.test_client()
+            self.login_as(client, email)
+            notices = client.get('/api/notifications').get_json()['notifications']
+            self.assertEqual(sum(item['type'] == 'gate_status' for item in notices), count)
 
 
 if __name__ == "__main__":

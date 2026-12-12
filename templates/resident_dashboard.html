@@ -5,14 +5,17 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Upavan Apartment - Urvoic</title>
+    <title>{{ user.society_name or "Society" }} | Urvoic</title>
     <link rel="stylesheet" href="/static/resident_dashboard.css">
     <script src="https://unpkg.com/lucide@latest"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script src="https://checkout.razorpay.com/v1/checkout.js" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.6.0/socket.io.min.js"></script>
     <script src="/static/resident_dashboard.js" defer></script>
+    <link rel="stylesheet" href="/static/dashboard-interactions.css">
+    <script src="/static/dashboard-interactions.js" defer></script>
+    <link rel="icon" href="/static/urvoic-mark.png">
 </head>
-<body>
+<body class="urvoic-dashboard">
 <script>
     window.currentUserId = {{ current_user_id|tojson }};
 </script>
@@ -56,7 +59,6 @@
         </div>
     </div>
     <div class="notification-panel-footer">
-        <button class="btn-primary" style="width: 100%;" onclick="showToast('Loading all notifications...', 'success')">View All Notifications</button>
     </div>
 </aside>
 
@@ -64,12 +66,12 @@
   <header class="site-header">
     <div class="header-inner">
       <a class="brand" onclick="showDashboardPage()" style="text-decoration:none;">
-        <img src="https://i.ibb.co/gMrgR5tG/1763226137808-modified.png" alt="Urvoic Logo" class="brand-image" />
+        <img src="/static/urvoic-mark.png" alt="Urvoic Logo" class="brand-image" />
         <span class="brand-name">Urvoic</span>
       </a>
       <div class="header-actions">
         <button class="icon-btn" aria-label="Search" onclick="focusSearch()"> <i data-lucide="search"></i> </button>
-        <button class="icon-btn" aria-label="Announcements" onclick="showAnnouncementPage()"> <i data-lucide="megaphone"></i> </button>
+        <button class="icon-btn" aria-label="Announcements" data-announcement-trigger onclick="showAnnouncementPage()"> <i data-lucide="megaphone"></i><span class="announcement-dot" hidden aria-hidden="true"></span> </button>
         <button class="icon-btn" aria-label="Notifications"> <i data-lucide="bell"></i> </button>
         <button class="icon-btn" id="hamburger-btn" aria-label="Open menu">
             <i data-lucide="menu" class="icon-menu"></i>
@@ -268,16 +270,14 @@
                           <label for="review-category">Review Category</label>
                           <select id="review-category" class="form-input" required>
                               <option value="">Select a category...</option>
-                              <option value="security">Security Guards</option>
-                              <option value="maintenance">Maintenance Staff</option>
-                              <option value="services">Overall Society Services</option>
+                              <option value="guard">Security Guard</option>
                               <option value="business">Platform Business/Service</option>
                           </select>
                       </div>
                       <div class="form-group">
-                          <label for="review-business-id">Service / Business</label>
+                          <label for="review-business-id">Review recipient</label>
                           <select id="review-business-id" class="form-input">
-                              <option value="">Loading businesses...</option>
+                              <option value="">Choose a category first</option>
                           </select>
                       </div>
                       <div class="form-group">
@@ -326,52 +326,19 @@
               </div>
               
               <div class="page-card">
-                  <div class="form-toggle" id="visitorToggle">
-                      <button type="button" class="toggle-btn active" data-target="pre-approve-form">Pre-Approve Visitor</button>
-                      <button type="button" class="toggle-btn" data-target="pending-requests-list">Pending Requests <span id="pending-visitor-count">(0)</span></button>
-                  </div>
-                  
-                  <div id="pre-approve-form" class="visitor-form-content active">
-                      <form onsubmit="handleFormSubmit(event, 'Visitor Pre-Approved!')">
-                          <div class="form-group">
-                              <label for="visitor-name">Visitor Name</label>
-                              <input type="text" id="visitor-name" class="form-input" placeholder="e.g., Rohan Sharma" required>
-                          </div>
-                          <div class="form-group">
-                              <label for="visitor-phone">Visitor Phone (Optional)</label>
-                              <input type="tel" id="visitor-phone" class="form-input" placeholder="e.g., 9876543210">
-                          </div>
-                          <div class="form-group">
-                              <label for="visitor-type">Visitor Type</label>
-                              <select id="visitor-type" class="form-input" required>
-                                  <option value="">Select a type...</option>
-                                  <option value="guest">Guest</option>
-                                  <option value="delivery">Delivery</option>
-                                  <option value="service">Service (Electrician, etc.)</option>
-                              </select>
-                          </div>
-                          <div class="form-grid-2">
-                              <div class="form-group">
-                                  <label for="visitor-date">Expected Date</label>
-                                  <input type="date" id="visitor-date" class="form-input" required>
-                              </div>
-                              <div class="form-group">
-                                  <label for="visitor-time">Expected Time</label>
-                                  <input type="time" id="visitor-time" class="form-input" required>
-                              </div>
-                          </div>
-                          <div class="form-grid-2">
-                              <button type="submit" class="form-submit-btn">Pre-Approve Entry</button>
-                              <button type="button" class="form-submit-btn" style="background:var(--blue);" id="generate-qr-btn">Generate QR Code</button>
-                          </div>
-                          <div id="qr-code-display" style="text-align:center; margin-top:15px; display:none;">
-                              <p style="font-size:13px; color:var(--muted);">Share this QR with your visitor:</p>
-                              <div id="qr-code-container"></div>
-                          </div>
-                      </form>
-                  </div>
-                  
-                  <div id="pending-requests-list" class="visitor-form-content">
+                  <h3 class="visitor-request-heading">Pre-approve a visitor</h3>
+                <p>Tell the gate team who to expect and when.</p>
+                <form id="visitor-preapproval-form" class="visitor-preapproval">
+                    <label>Visitor name<input name="visitor_name" required maxlength="100"></label>
+                    <label>Visit purpose<input name="purpose" required maxlength="200"></label>
+                    <label>Visit date<input name="expected_date" type="date" required></label>
+                    <label>Expected time <small>(optional, IST)</small><input name="expected_time" type="time"></label>
+                    <label>Visitor phone <small>(optional)</small><input name="visitor_phone" type="tel" maxlength="20"></label>
+                    <button class="btn-primary" type="submit">Pre-approve visitor</button>
+                </form>
+                <h3 class="visitor-request-heading">Pending visitor requests</h3>
+                  <p>Requests appear after a guard registers a visitor at the gate.</p>
+                  <div id="pending-requests-list" class="visitor-form-content active">
                       <p style="text-align:center;color:#999;padding:20px;">Loading pending requests...</p>
                   </div>
               </div>
@@ -408,10 +375,6 @@
                   </div>
               </div>
               
-              <div class="bill-card" id="current-bill-card">
-                  <p style="text-align:center;color:#999;padding:20px;">Loading current bill...</p>
-              </div>
-              
               <h2 class="feed-title">Payment History</h2>
               
               <div class="item-grid" id="payment-history-list">
@@ -439,7 +402,7 @@
               
               <h2 class="feed-title">Recent Announcements</h2>
               
-              <div class="announcement-feed">
+              <div class="announcement-feed" data-announcement-feed>
                   <p style="text-align:center;color:#999;padding:20px;">Loading announcements...</p>
               </div>
           </div>
@@ -477,7 +440,8 @@
           <div class="chat-icon" style="background-color: var(--blue-bg); color: var(--blue);">
               <i data-lucide="gamepad-2"></i>
           </div>
-          <h4 id="chatGroupName"></h4>
+          <img class="chat-brand-mark" src="/static/urvoic-mark.png" alt="Urvoic">
+                    <h4 id="chatGroupName"></h4>
       </div>
       
       <div class="chat-view-body">
@@ -487,7 +451,7 @@
       </div>
       
       <div class="chat-view-footer">
-          <input type="text" id="chatInput" class="form-input chat-input" placeholder="Type a message...">
+          <input type="text" id="chatInput" maxlength="2000" class="form-input chat-input" placeholder="Type a message...">
           <button class="btn-send" onclick="sendChatMessage()">
               <i data-lucide="send"></i>
           </button>
@@ -518,6 +482,7 @@
                       <button type="button" class="profile-edit-btn" onclick="document.getElementById('resident-photo-input').click()">
                           <i data-lucide="camera"></i>
                       </button>
+                    <button type="button" class="photo-remove-btn" data-remove-profile-photo aria-label="Remove profile photo">Remove photo</button>
                   </div>
 
                   <div class="profile-bio-container" data-field-name="Bio">

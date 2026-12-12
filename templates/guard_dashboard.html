@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Upavan Apartment - Guard Dashboard</title>
+    <title>{{ user.society_name or "Society" }} | Urvoic</title>
     
     <link rel="stylesheet" href="/static/guard_dashboard.css">
     
@@ -12,8 +12,11 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
     
     <script src="/static/guard_dashboard.js" defer></script>
+    <link rel="stylesheet" href="/static/dashboard-interactions.css">
+    <script src="/static/dashboard-interactions.js" defer></script>
+    <link rel="icon" href="/static/urvoic-mark.png">
 </head>
-<body>
+<body class="urvoic-dashboard">
 <script>
     window.currentUserId = {{ current_user_id|tojson }};
 </script>
@@ -31,7 +34,6 @@
         <a onclick="showGuardDashboardPage()" class="btn-sidebar">Dashboard</a>
         <a onclick="showVisitorLogPage()" class="btn-sidebar">Visitor Log</a>
         <a onclick="showGateStatusPage()" class="btn-sidebar">Gate Status</a>
-        <a onclick="showMaintVisitorsPage()" class="btn-sidebar">Maint. Visitors</a>
         <a onclick="showShiftReportPage()" class="btn-sidebar">Shift Report</a>
         <a onclick="showResidentsPage()" class="btn-sidebar">Residents</a>
     </div>
@@ -65,10 +67,13 @@
   <header class="site-header">
     <div class="header-inner">
       <a class="brand" onclick="showGuardDashboardPage()" style="text-decoration:none;">
-        <img src="https://i.ibb.co/gMrgR5tG/1763226137808-modified.png" alt="Urvoic Logo" class="brand-image" />
+        <img src="/static/urvoic-mark.png" alt="Urvoic Logo" class="brand-image" />
         <span class="brand-name">Urvoic</span>
       </a>
       <div class="header-actions">
+        <button type="button" class="icon-btn" aria-label="Announcements" data-announcement-trigger onclick="showGuardAnnouncements()">
+            <i data-lucide="megaphone"></i><span class="announcement-dot" hidden aria-hidden="true"></span>
+        </button>
         <button class="icon-btn" aria-label="Search" onclick="focusSearch()"> <i data-lucide="search"></i> </button>
         <button class="icon-btn" aria-label="Notifications" onclick="toggleNotifications()"> <i data-lucide="bell"></i> </button>
         <button class="icon-btn" id="hamburger-btn" aria-label="Open menu">
@@ -95,7 +100,7 @@
       
       <section class="services-section">
         <div class="container">
-          <h3 class="section-title">Society is in your hands now!</h3>
+          <h3 class="section-title">Gate operations</h3>
           <div class="services-grid">
             
             <div class="service-card" onclick="showVisitorLogPage()">
@@ -110,13 +115,6 @@
                 <i data-lucide="shield-check" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i>
               </div>
               <div class="service-label">Gate status</div>
-            </div>
-    
-            <div class="service-card" onclick="showMaintVisitorsPage()">
-              <div class="service-icon">
-                <i data-lucide="hard-hat" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i>
-              </div>
-              <div class="service-label">Maint. Visitors</div>
             </div>
     
             <div class="service-card" onclick="showShiftReportPage()">
@@ -137,24 +135,6 @@
         </div>
       </section>
 
-      <section class="signup-options">
-        <div class="footer-inner container signup-inner">
-            <h4>Recent Gate Activities</h4>
-            <p class="signup-subtext">A log of recent actions at the gate.</p>
-            
-            <div class="activity-grid-wrapper">
-                
-                <div class="activity-card activity-left" style="width: 100%; max-width: 500px; margin: 0 auto;">
-                    <h5 class="activity-title">Visitor Log</h5>
-                    <ul class="activity-list" id="guard-activity-list">
-                        <li style="text-align:center;color:#999;">Loading activities...</li>
-                    </ul>
-                </div>
-    
-                </div>
-        </div>
-      </section>
-      
       <section class="we-are-section">
           <div class="container">
               <div class="we-are-inner we-are-grid">
@@ -258,23 +238,9 @@
             <div class="page-header">
                 <button class="icon-btn" onclick="showGuardDashboardPage()"><i data-lucide="arrow-left"></i></button>
                 <div class="page-header-icon" style="background-color: var(--blue-bg); color: var(--blue);"><i data-lucide="shield-check"></i></div>
-                <div><h1 class="page-title">Gate Status</h1><p class="page-subtitle">Live status of visitors and gates</p></div>
-            </div>
-            
-            <div style="max-width: 1100px; margin: 0 auto 24px;">
-                <button class="form-submit-btn scan-qr-btn" style="background: var(--dark-green-bg); max-width: 250px;" onclick="scanQRCode()">
-                    <i data-lucide="qr-code" style="width: 18px; margin-right: 8px;"></i>
-                    Scan Visitor QR
-                </button>
+                <div><h1 class="page-title">Gate Status</h1><p class="page-subtitle">Expected arrivals and gate controls</p></div>
             </div>
 
-            <div class="page-card">
-                <h3 style="margin-top:0;">Visitors Currently Inside <span class="visitor-count-badge" id="visitors-inside-count">0</span></h3>
-                <div class="member-list" id="visitors-inside-list">
-                    <p style="text-align:center;color:#999;padding:20px;">No visitors currently inside</p>
-                </div>
-            </div>
-            
             <div class="page-card">
                 <h3 style="margin-top:0;">Expected Visitors Today</h3>
                 <div class="member-list" id="expected-visitors-list">
@@ -292,42 +258,6 @@
       </main>
   </div>
   
-  <div id="maint-visitors-view" class="view-section">
-      <main class="page-main">
-        <div class="container">
-            <div class="page-header">
-                <button class="icon-btn" onclick="showGuardDashboardPage()"><i data-lucide="arrow-left"></i></button>
-                <div class="page-header-icon" style="background-color: var(--blue-bg); color: var(--blue);"><i data-lucide="hard-hat"></i></div>
-                <div><h1 class="page-title">Maintenance & Services</h1><p class="page-subtitle">Verify scheduled staff, services, and deliveries</p></div>
-            </div>
-            
-            <div class="page-card">
-                <h3 style="margin-top:0;">Today's Scheduled Services</h3>
-                <p class="page-subtitle" style="margin: -16px 0 24px 0; font-size: 15px;">Verify resident-booked services (Plumbers, AC Repair, etc.)</p>
-                
-                <div class="member-list" id="scheduled-services-list">
-                    <p style="text-align:center;color:#999;padding:20px;">No scheduled services today</p>
-                </div>
-            </div>
-            
-            <div class="page-card">
-                <h3 style="margin-top:0;">Today's Expected Businesses</h3>
-                <p class="page-subtitle" style="margin: -16px 0 24px 0; font-size: 15px;">Verify 1-Day Pass vendors (Marketing, Society Events, etc.)</p>
-                
-                <div class="member-list" id="expected-businesses-list">
-                    <p style="text-align:center;color:#999;padding:20px;">No expected businesses today</p>
-                </div>
-            </div>
-
-            <div class="page-card">
-                <h3 style="margin-top:0;">Staff Currently Inside</h3>
-                <div class="member-list" id="maint-inside-list">
-                    </div>
-            </div>
-
-        </div>
-      </main>
-  </div>
   <div id="shift-report-view" class="view-section">
       <main class="page-main">
         <div class="container">
@@ -420,7 +350,7 @@
             <div class="page-header">
                 <button class="icon-btn" onclick="showGuardDashboardPage()"><i data-lucide="arrow-left"></i></button>
                 <div class="page-header-icon" style="background-color: var(--blue-bg); color: var(--blue);"><i data-lucide="book-user"></i></div>
-                <div><h1 class="page-title">Residents</h1><p class="page-subtitle">View resident directory and manage in/out status</p></div>
+                <div><h1 class="page-title">Residents</h1><p class="page-subtitle">Find a resident by name, flat or phone</p></div>
             </div>
             
             <div class="search-row" style="margin: 0 auto 24px; max-width: 1100px;">
@@ -462,6 +392,7 @@
                       <button type="button" class="profile-edit-btn" onclick="document.getElementById('guard-photo-input').click()">
                           <i data-lucide="camera"></i>
                       </button>
+                    <button type="button" class="photo-remove-btn" data-remove-profile-photo aria-label="Remove profile photo">Remove photo</button>
                   </div>
                   <div class="profile-bio-container" data-field-name="Bio">
                       <div class="profile-bio-display">
@@ -543,7 +474,19 @@
   </div>
 
   
-  <div id="info-view" class="view-section">
+  <div id="announcement-view" class="view-section">
+    <main class="page-main">
+        <div class="container">
+            <div class="page-header">
+                <button type="button" class="icon-btn" aria-label="Back to dashboard" onclick="showGuardDashboardPage()"><i data-lucide="arrow-left"></i></button>
+                <div class="page-header-icon"><i data-lucide="megaphone"></i></div>
+                <div><h1 class="page-title">Announcements</h1><p class="page-subtitle">Updates from your society</p></div>
+            </div>
+            <div class="announcement-feed" data-announcement-feed></div>
+        </div>
+    </main>
+</div>
+<div id="info-view" class="view-section">
       <main class="info-main">
           <div class="info-container">
               <div class="info-header"><h2 class="info-title" id="pageTitle">Page Title</h2><div class="info-subtitle" id="pageSubtitle">Subtitle</div></div>
@@ -555,20 +498,6 @@
 
 
   {% include '_footer.html' %}
-</div>
-
-<div id="qr-scan-modal" class="modal-overlay">
-    <div class="modal-content" style="text-align: center;">
-        <h3>Scan Visitor QR Code</h3>
-        <p>Hold the visitor's QR code up to the camera.</p>
-        <div class="qr-scanner-placeholder">
-            <i data-lucide="scan-line" style="width: 100px; height: 100px; color: var(--muted);"></i>
-        </div>
-        <p class="text-secondary" style="font-size: 14px;">(Scanning simulation...)</p>
-        <div class="form-button-row">
-            <button class="btn-cancel" id="cancel-qr-btn">Cancel</button>
-        </div>
-    </div>
 </div>
 
 </body>

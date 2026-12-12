@@ -1,0 +1,372 @@
+(() => {
+    const pending = [];
+    const visible = new Map();
+    const ind = new Intl.DateTimeFormat('en-IN', {
+        timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'
+    });
+    window.urvoicTimestamp = value => value && Number.isFinite(Date.parse(value)) ? ind.format(new Date(value)) : '';
+
+    function showQueuedToast() {
+        const container = document.getElementById('toastContainer');
+        if (!container || visible.size >= 3 || !pending.length) return;
+        const notice = pending.shift();
+        container.setAttribute('aria-live', 'polite');
+        const toast = document.createElement('div');
+        toast.className = 'toast ui-toast show ' + notice.type;
+        const message = document.createElement('span');
+        message.textContent = notice.message;
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.setAttribute('aria-label', 'Dismiss notification');
+        close.textContent = '×';
+        const dismiss = () => {
+            if (!visible.delete(notice.key)) return;
+            toast.remove();
+            showQueuedToast();
+        };
+        close.addEventListener('click', dismiss);
+        toast.append(message, close);
+        container.append(toast);
+        visible.set(notice.key, toast);
+        setTimeout(dismiss, 4200);
+    }
+
+    window.urvoicToast = (message, type = 'info') => {
+        const safeType = ['success', 'info', 'error'].includes(type) ? type : 'info';
+        if (!message) return;
+        const key = safeType + ':' + message;
+        if (visible.has(key) || pending.some(item => item.key === key) || pending.length >= 8) return;
+        pending.push({key, message: String(message), type: safeType});
+        showQueuedToast();
+    };
+
+    window.readUrvoicPhoto = file => {
+        if (!file) return Promise.resolve(null);
+        if (file.size > 2 * 1024 * 1024) return Promise.reject(new Error('Choose an image under 2 MB.'));
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(new Error('Could not read the image.'));
+            reader.readAsDataURL(file);
+        });
+    };
+
+    window.installUrvoicProfileEdit = () => {
+        const fields = {
+            Name: 'full_name', 'Owner Name': 'full_name', 'Phone No.': 'phone', Phone: 'phone',
+            Bio: 'bio', Gender: 'gender', 'Business Name': 'business_name', 'Service Category': 'business_category',
+            'Office / Unit No.': 'business_address', 'Service Timings': 'service_hours'
+        };
+        const editors = [];
+        document.querySelectorAll('[data-field-name]').forEach(item => {
+            const field = fields[item.dataset.fieldName];
+            const edit = item.querySelector('.btn-edit-toggle');
+            const cancel = item.querySelector('.btn-cancel');
+            const save = item.querySelector('.btn-save');
+            const input = item.querySelector('.profile-edit-input');
+            const value = item.querySelector('.profile-detail-value');
+            if (!field) {
+                if (edit) edit.hidden = true;
+                return;
+            }
+            if (!edit || !cancel || !save || !input || !value || item.dataset.editorReady) return;
+            item.dataset.editorReady = 'true';
+            const render = content => {
+                value.dataset.originalValue = content || '';
+                value.textContent = content || 'Not set';
+            };
+            editors.push([field, render]);
+            edit.addEventListener('click', () => {
+                input.value = value.dataset.originalValue || '';
+                item.classList.add('is-editing');
+            });
+            cancel.addEventListener('click', () => item.classList.remove('is-editing'));
+            save.addEventListener('click', async () => {
+                save.disabled = true;
+                try {
+                    const response = await fetch('/api/profile', {
+                        method: 'PUT', headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({field, value: input.value})
+                    });
+                    const result = await response.json();
+                    if (!response.ok) throw new Error(result.message);
+                    render(result.value);
+                    item.classList.remove('is-editing');
+                    window.urvoicToast('Profile updated.', 'success');
+                    if (typeof window.loadMyProfileData === 'function') window.loadMyProfileData();
+                } catch (error) {
+                    window.urvoicToast(error.message || 'Could not save your profile.', 'error');
+                } finally {
+                    save.disabled = false;
+                }
+            });
+        });
+        if (editors.length) fetch('/api/current-user').then(response => response.json()).then(({user}) => {
+            if (user) editors.forEach(([field, render]) => render(user[field]));
+        }).catch(() => {});
+    };
+
+    function installPhotoControls() {
+        const input = document.querySelector('input[id$="-photo-input"]');
+        const remove = document.querySelector('[data-remove-profile-photo]');
+        if (!input || !remove) return;
+        const role = input.id.replace('-photo-input', '');
+        const image = document.getElementById(role + '-profile-pic');
+        const placeholder = document.getElementById(role + '-pic-placeholder');
+        function render(Photo) {
+            remove.hidden = !Photo;
+            if (image) {
+                if (Photo) image.src = Photo;
+                else image.removeAttribute('src');
+                image.style.display = Photo ? 'block' : 'none';
+            }
+            if (placeholder) placeholder.style.display = Photo ? 'none' : '';
+        }
+        async function change(method, file) {
+            input.disabled = true;
+            remove.disabled = true;
+            try {
+                const body = method === 'POST' ? JSON.stringify({photo: await window.readUrvoicPhoto(file)}) : undefined;
+                const response = await fetch('/api/profile/photo', {
+                    method, body, headers: body ? {'Content-Type': 'application/json'} : undefined
+                });
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.message);
+                render(result.photo_url);
+                window.urvoicToast(result.message, 'success');
+            } catch (error) {
+                window.urvoicToast(error.message || 'Could not update your photo.', 'error');
+            } finally {
+                input.value = '';
+                input.disabled = false;
+                remove.disabled = false;
+            }
+        }
+        remove.hidden = true;
+        fetch('/api/current-user').then(response => response.json()).then(result => {
+            if (result.user) render(result.user.profile_photo);
+        }).catch(() => {});
+        input.addEventListener('change', () => { if (input.files[0]) change('POST', input.files[0]); });
+        remove.addEventListener('click', () => change('DELETE'));
+    }
+
+    function installNotifications() {
+        const panel = document.getElementById('notificationPanel');
+        const list = panel?.querySelector('.notification-list[id]');
+        if (!list) return;
+        async function load() {
+            try {
+                const response = await fetch('/api/notifications');
+                if (!response.ok) throw new Error();
+                const result = await response.json();
+                const elements = result.notifications.map(item => {
+                    const li = document.createElement('li');
+                    li.className = 'notification-item';
+                    const title = document.createElement('strong');
+                    title.textContent = item.title;
+                    const detail = document.createElement('p');
+                    detail.textContent = item.message;
+                    const time = document.createElement('time');
+                    time.textContent = window.urvoicTimestamp(item.created_at);
+                    li.append(title, detail, time);
+                    if (!item.is_read) {
+                        const button = document.createElement('button');
+                        button.type = 'button';
+                        button.className = 'btn-secondary';
+                        button.textContent = 'Mark as read';
+                        button.addEventListener('click', async () => {
+                            button.disabled = true;
+                            try {
+                                const reply = await fetch('/api/notifications/' + item.id + '/read', {method: 'POST'});
+                                if (!reply.ok) throw new Error();
+                                button.remove();
+                            } catch {
+                                button.disabled = false;
+                                window.urvoicToast('Could not update the notification.', 'error');
+                            }
+                        });
+                        li.append(button);
+                    }
+                    return li;
+                });
+                if (!elements.length) {
+                    const empty = document.createElement('li');
+                    empty.textContent = 'No notifications yet.';
+                    elements.push(empty);
+                }
+                list.replaceChildren(...elements);
+            } catch {
+                list.textContent = 'Notifications could not load. Reopen to try again.';
+            }
+        }
+        window.addEventListener('urvoic:notifications', () => { if (panel.classList.contains('active')) load(); });
+        new MutationObserver(() => { if (panel.classList.contains('active')) load(); })
+            .observe(panel, {attributes: true, attributeFilter: ['class']});
+    }
+
+    function installActions() {
+        const controls = document.querySelectorAll('a[onclick]:not([href]), a[data-page]:not([href]), .service-card[onclick], .service-card[data-page], .dashboard-card[data-page], .shortcut-card[onclick]');
+        controls.forEach(control => {
+            control.tabIndex = 0;
+            control.setAttribute('role', 'button');
+            control.dataset.uiAction = '';
+            control.addEventListener('keydown', event => {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                control.click();
+            });
+        });
+        const sidebar = document.getElementById('appSidebar');
+        const panel = document.getElementById('notificationPanel');
+        if (sidebar && panel) for (const [surface, other, overlay] of [
+            [sidebar, panel, 'notificationOverlay'], [panel, sidebar, 'sidebarOverlay']
+        ]) {
+            new MutationObserver(() => {
+                if (!surface.classList.contains('active')) return;
+                other.classList.remove('active');
+                document.getElementById(overlay)?.classList.remove('active');
+            }).observe(surface, {attributes: true, attributeFilter: ['class']});
+        }
+        const modals = [...document.querySelectorAll('.modal-overlay')];
+        const modalObserver = new MutationObserver(changes => {
+            const opening = changes.filter(change => !change.oldValue?.split(' ').includes('active')
+                && change.target.classList.contains('active'));
+            const latest = opening.at(-1)?.target;
+            if (latest) modals.filter(other => other !== latest).forEach(other => other.classList.remove('active'));
+        });
+        for (const modal of modals) {
+            modalObserver.observe(modal, {attributes: true, attributeOldValue: true, attributeFilter: ['class']});
+        }
+        document.addEventListener('keydown', event => {
+            if (event.key !== 'Escape') return;
+            const dialogs = [...document.querySelectorAll('.modal-overlay.active, .modal-overlay.is-active')];
+            const latest = dialogs.pop();
+            if (latest?.id === 'demoModal' && typeof window.closeDemoPopup === 'function') window.closeDemoPopup();
+            else if (latest) latest.classList.remove('active', 'is-active');
+            else [sidebar, panel, document.getElementById('sidebarOverlay'), document.getElementById('notificationOverlay')]
+                .forEach(element => element?.classList.remove('active'));
+        });
+    }
+
+    function createAnnouncementFeed() {
+        const trigger = document.querySelector('[data-announcement-trigger]');
+        const feed = document.querySelector('[data-announcement-feed]');
+        if (!trigger || !feed) return;
+        const dot = trigger.querySelector('.announcement-dot');
+        let revision = 0;
+
+        function setCount(count) {
+            dot.hidden = !count;
+            trigger.setAttribute('aria-label', count ? 'Announcements, ' + count + ' unread' : 'Announcements');
+        }
+
+        async function requestAnnouncement(path, options) {
+            const response = await fetch('/api/announcements' + path, options);
+            const data = await response.json();
+            if (!response.ok || !data.success) throw new Error(data.message || 'Could not load announcements.');
+            return data;
+        }
+
+        async function refreshBadge() {
+            const requestRevision = ++revision;
+            try {
+                const data = await requestAnnouncement('/unread');
+                if (requestRevision === revision) setCount(data.unread_count);
+            } catch {
+                // Keep the previous known badge state during transient failures.
+            }
+        }
+
+        function makeAnnouncement(item) {
+            const card = document.createElement('details');
+            card.className = 'notice-card';
+            const summary = document.createElement('summary');
+            const title = document.createElement('strong');
+            title.textContent = item.title;
+            const date = document.createElement('time');
+            date.dateTime = item.created_at || '';
+            date.textContent = window.urvoicTimestamp(item.created_at);
+            const unread = document.createElement('span');
+            unread.className = 'announcement-dot';
+            unread.setAttribute('role', 'img');
+            unread.setAttribute('aria-label', 'Unread');
+            unread.hidden = !item.unread;
+            summary.append(title, date, unread);
+            const message = document.createElement('p');
+            message.textContent = item.content;
+            card.append(summary, message);
+            let seen = !item.unread;
+            let saving = false;
+
+            card.addEventListener('toggle', async () => {
+                if (!card.open || seen || saving) return;
+                saving = true;
+                try {
+                    const result = await requestAnnouncement('/' + item.id + '/seen', {method: 'POST'});
+                    seen = true;
+                    unread.hidden = true;
+                    ++revision;
+                    setCount(result.unread_count);
+                    refreshBadge();
+                } catch {
+                    window.urvoicToast('Could not save read status. Reopen the announcement to retry.', 'error');
+                } finally {
+                    saving = false;
+                }
+            });
+            return card;
+        }
+
+        async function open() {
+            feed.textContent = 'Loading announcements…';
+            try {
+                const data = await requestAnnouncement('');
+                const cards = data.announcements.map(makeAnnouncement);
+                if (cards.length) feed.replaceChildren(...cards);
+                else feed.textContent = 'No announcements yet.';
+                refreshBadge();
+            } catch {
+                feed.textContent = 'Could not load announcements. Reopen this page to try again.';
+            }
+        }
+
+        refreshBadge();
+        window.addEventListener('focus', refreshBadge);
+        setInterval(() => {
+            if (!document.hidden) refreshBadge();
+        }, 20000);
+        return {open};
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        window.urvoicAnnouncements = createAnnouncementFeed();
+        installPhotoControls();
+        installNotifications();
+        installActions();
+    });
+})();
+
+window.openUrvoicCheckout = async (paymentId, description, onPaid) => {
+    if (!window.Razorpay) throw new Error('Checkout could not load. Try again shortly.');
+    const path = '/api/payments/' + paymentId;
+    const response = await fetch(path + '/pay', {method: 'POST'});
+    const order = await response.json();
+    if (!response.ok) throw new Error(order.message);
+    new window.Razorpay({
+        key: order.key, amount: order.amount, currency: order.currency, order_id: order.order_id,
+        name: 'Urvoic', description,
+        handler: async details => {
+            try {
+                const result = await fetch(path + '/verify', {
+                    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(details)
+                });
+                const status = await result.json();
+                if (!result.ok) throw new Error(status.message);
+                window.urvoicToast('Payment confirmed.', 'success');
+                onPaid();
+            } catch (error) {
+                window.urvoicToast(error.message || 'Payment is pending verification.', 'error');
+            }
+        }
+    }).open();
+};
