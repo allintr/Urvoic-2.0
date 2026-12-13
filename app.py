@@ -17,7 +17,7 @@ import math
 import re
 import click
 from datetime import timezone
-from sqlalchemy import func, inspect, text
+from sqlalchemy import case, func, inspect, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import deferred
 import smtplib
@@ -4434,6 +4434,37 @@ def send_group_message(group_id):
     supplied = data.get('group_id')
     payload, code = persist_chat_message(group_id or (supplied if type(supplied) is int else None), data.get('message'))
     return jsonify(payload), code
+
+
+@app.route('/api/super-admin/urvoic-feedback')
+@login_required
+def super_admin_urvoic_feedback():
+    if current_user.role != 'super_admin' or not current_user.is_approved:
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+
+    # Match only the established platform-rating log format. Do not count service reviews.
+    score = case(*[(ActivityLog.description.endswith(f' rated Urvoic {value}/5 stars'), value)
+                   for value in range(1, 6)])
+    ranked = db.session.query(
+        ActivityLog.id.label('id'), ActivityLog.user_name.label('name'), ActivityLog.society_name.label('society'),
+        ActivityLog.created_at.label('created_at'), score.label('score'),
+        func.row_number().over(partition_by=ActivityLog.user_id, order_by=ActivityLog.id.desc()).label('revision')
+    ).filter(
+        ActivityLog.action == 'Rated App', ActivityLog.user_id.is_not(None), score.is_not(None)
+    ).subquery()
+    rows = db.session.query(
+        ranked, func.count().over().label('total'), func.avg(ranked.c.score).over().label('average')
+    ).filter(ranked.c.revision == 1).order_by(ranked.c.id.desc()).limit(25).all()
+
+    response = jsonify({
+        'success': True, 'total': rows[0].total if rows else 0,
+        'average': round(float(rows[0].average), 1) if rows else None,
+        'recent': [{'name': entry.name, 'society': entry.society, 'rating': entry.score,
+                    'created_at': api_timestamp(entry.created_at)} for entry in rows]
+    })
+    response.cache_control.private = True
+    response.cache_control.no_store = True
+    return response
 
 
 @app.route('/api/rating', methods=['POST'])

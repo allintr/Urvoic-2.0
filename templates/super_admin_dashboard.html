@@ -5,11 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Super Admin | Urvoic</title>
     <link rel="icon" href="/static/urvoic-mark.png">
-    <link rel="stylesheet" href="/static/super-admin.css">
+    <link rel="stylesheet" href="/static/super-admin.css?v=urvoic-feedback-1">
     <link rel="stylesheet" href="/static/workspace.css">
     <link rel="stylesheet" href="/static/urvoic-dialog.css?v=1">
     <script src="/static/urvoic-dialog.js?v=1" defer></script>
-    <script src="/static/platform-admin.js?v=business-billing-1" defer></script>
+    <script src="/static/platform-admin.js?v=urvoic-feedback-1" defer></script>
 </head>
 <body class="platform-workspace">
 <header class="platform-header">
@@ -22,6 +22,7 @@
         <a href="#societies">Societies and admins</a>
         <a href="#billing">Platform billing</a>
         <a href="#accounts">Accounts</a>
+        <a href="#urvoic-feedback">Urvoic Feedback</a>
     </nav>
 <main class="platform-content">
     <div class="platform-title">
@@ -65,6 +66,22 @@
         <label for="platform-search">Find an account</label>
         <input id="platform-search" type="search" placeholder="Name, email, role or society">
         <div id="platform-accounts"></div>
+    </section>
+    <section id="urvoic-feedback" aria-labelledby="platform-feedback-title">
+        <div class="platform-feedback-header">
+            <div>
+                <h2 id="platform-feedback-title">Urvoic Feedback</h2>
+                <p>Ratings for the Urvoic app. Only the latest rating from each account is counted.</p>
+            </div>
+            <button type="button" id="platform-feedback-refresh" aria-label="Refresh Urvoic feedback">Refresh</button>
+        </div>
+        <dl class="platform-feedback-metrics">
+            <div><dt>Average rating</dt><dd id="platform-feedback-average">—</dd></div>
+            <div><dt>Total ratings</dt><dd id="platform-feedback-total">—</dd></div>
+        </dl>
+        <h3>Recent ratings</h3>
+        <p id="platform-feedback-status" role="status">Loading ratings…</p>
+        <ul id="platform-feedback-list" class="platform-feedback-list"></ul>
     </section>
 </main>
 </body>

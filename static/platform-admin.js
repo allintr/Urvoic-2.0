@@ -356,3 +356,52 @@ document.getElementById('platform-sign-out').addEventListener('click', async () 
     }
 });
 refresh();
+
+
+const platformFeedbackRefresh = document.getElementById('platform-feedback-refresh');
+const platformFeedbackStatus = document.getElementById('platform-feedback-status');
+const platformFeedbackDate = new Intl.DateTimeFormat('en-IN', {dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata'});
+
+async function loadPlatformFeedback() {
+    if (platformFeedbackRefresh.disabled) return;
+    platformFeedbackRefresh.disabled = true;
+    platformFeedbackStatus.textContent = 'Loading ratings…';
+    try {
+        const result = await api('/api/super-admin/urvoic-feedback');
+        document.getElementById('platform-feedback-average').textContent =
+            result.average === null ? '—' : Number(result.average).toFixed(1) + ' / 5';
+        document.getElementById('platform-feedback-total').textContent = Number(result.total).toLocaleString('en-IN');
+        const rows = result.recent.map(rating => {
+            const row = document.createElement('li');
+            row.className = 'platform-row';
+            const summary = document.createElement('div');
+            const name = document.createElement('strong');
+            name.textContent = rating.name || 'Urvoic account';
+            const detail = document.createElement('p');
+            if (rating.society) detail.append(rating.society);
+            if (rating.created_at && !Number.isNaN(Date.parse(rating.created_at))) {
+                if (rating.society) detail.append(' · ');
+                const time = document.createElement('time');
+                time.dateTime = rating.created_at;
+                time.textContent = platformFeedbackDate.format(new Date(rating.created_at));
+                detail.append(time);
+            }
+            summary.append(name);
+            if (detail.hasChildNodes()) summary.append(detail);
+            const score = document.createElement('span');
+            score.className = 'platform-feedback-score';
+            score.textContent = rating.rating + ' / 5';
+            row.append(summary, score);
+            return row;
+        });
+        document.getElementById('platform-feedback-list').replaceChildren(...rows);
+        platformFeedbackStatus.textContent = rows.length ? '' : 'No Urvoic ratings yet.';
+    } catch {
+        platformFeedbackStatus.textContent = 'Could not load Urvoic ratings. Try Refresh.';
+    } finally {
+        platformFeedbackRefresh.disabled = false;
+    }
+}
+
+platformFeedbackRefresh.addEventListener('click', loadPlatformFeedback);
+void loadPlatformFeedback();

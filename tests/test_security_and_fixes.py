@@ -1225,6 +1225,41 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
             storage.delete_object.assert_called_once_with(Bucket=bucket, Key=key)
             self.assertEqual(resident.get('/api/profile/photo').status_code, 404)
 
+    def test_super_admin_feedback_uses_latest_platform_rating_per_account(self):
+        with app.app_context():
+            operator = User(email='ratings-operator@test.com', full_name='Ratings Operator', phone='',
+                            user_type='super_admin', role='super_admin', is_approved=True)
+            operator.set_password('pass123')
+            db.session.add(operator)
+            db.session.commit()
+            db.session.add(ActivityLog(action='Rated App', description='Invalid score: 8/5',
+                                       user_id=self.ids['res_b'], user_name='Ignore bad score'))
+            db.session.add(ActivityLog(action='Service review', description='Another user rated Urvoic 5/5 stars',
+                                       user_id=self.ids['res_b'], user_name='Ignore unrelated event'))
+            db.session.commit()
+        operator, resident, guard, admin = (app.test_client() for _ in range(4))
+        for client, email in ((operator, 'admin'), (resident, 'res_a@test.com'),
+                              (guard, 'guard_a@test.com'), (admin, 'admin_a@test.com')):
+            self.assertEqual(self.login_as(client, email).status_code, 200)
+        route = '/api/super-admin/urvoic-feedback'
+        self.assertEqual(app.test_client().get(route).status_code, 401)
+        for client in (resident, guard, admin):
+            self.assertEqual(client.get(route).status_code, 403)
+        empty = operator.get(route).get_json()
+        self.assertEqual((empty['total'], empty['average'], empty['recent']), (0, None, []))
+        self.assertEqual(resident.post('/api/rating', json={'rating': 2}).status_code, 200)
+        self.assertEqual(guard.post('/api/rating', json={'rating': 3}).status_code, 200)
+        self.assertEqual(resident.post('/api/rating', json={'rating': 5}).status_code, 200)
+        reply = operator.get(route)
+        self.assertEqual(reply.status_code, 200)
+        self.assertTrue(reply.cache_control.no_store)
+        result = reply.get_json()
+        self.assertEqual((result['total'], result['average']), (2, 4.0))
+        self.assertEqual([row['rating'] for row in result['recent']], [5, 3])
+        self.assertEqual(result['recent'][0]['society'], 'Alpha Society')
+        self.assertEqual(result['recent'][0]['name'], 'Resident A')
+        self.assertNotIn('email', result['recent'][0])
+
     def test_super_admin_can_reassign_revoked_business_from_memberships(self):
         with app.app_context():
             operator = User(email='platform@example.test', full_name='Platform QA', phone='',

@@ -53,3 +53,15 @@ select, textarea { box-sizing: border-box; font: inherit; color: inherit; backgr
 }
 
 .platform-bill-form label[hidden] { display: none; }
+
+.platform-feedback-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.platform-feedback-header h2 { margin: 0; }
+.platform-feedback-header p { margin: 5px 0 0; color: #4d665a; }
+.platform-feedback-metrics { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin: 14px 0 18px; }
+.platform-feedback-metrics div { padding: 12px; border: 1px solid #d9e9e0; border-radius: 9px; background: #f2f8f4; }
+.platform-feedback-metrics dt { color: #4d665a; font-size: .85rem; }
+.platform-feedback-metrics dd { margin: 5px 0 0; font-size: 1.3rem; font-weight: 750; color: #164a39; }
+.platform-feedback-list { list-style: none; margin: 0; padding: 0; }
+.platform-feedback-score { border-radius: 999px; padding: 4px 9px; color: #69410a; background: #fff0cf; font-weight: 700; font-variant-numeric: tabular-nums; }
+#platform-feedback-status { margin-top: 0; color: #4d665a; }
+#platform-feedback-status:empty { display: none; }
