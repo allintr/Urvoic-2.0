@@ -36,6 +36,8 @@ from app import (
     ChatMessage,
     purge_expired_chat_messages,
     Payment,
+    PaymentCheckout,
+    PaymentProof,
     ActivityLog,
 )
 
@@ -884,6 +886,77 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
         finally:
             for sock in (gs, rs, osock, ads, fs):
                 sock.disconnect()
+
+    def test_offline_payment_proof_is_private_and_requires_admin_review(self):
+        admin, resident, other, guard = (app.test_client() for _ in range(4))
+        for client, email in ((admin, 'admin_a'), (resident, 'res_a'), (other, 'res_b'), (guard, 'guard_a')):
+            self.assertEqual(self.login_as(client, email + '@test.com').status_code, 200)
+        created = admin.post('/api/admin/create-bill', json={
+            'title': 'Manual dues', 'amount': 400, 'due_date': '2027-01-01', 'recipient_id': self.ids['res_a']
+        })
+        self.assertEqual(created.status_code, 200)
+        with app.app_context():
+            payment_id = Payment.query.filter_by(description='Manual dues').one().id
+        path = f'/api/payments/{payment_id}'
+        image = BytesIO()
+        Image.new('RGB', (14, 8), 'white').save(image, 'PNG')
+        photo = 'data:image/png;base64,' + base64.b64encode(image.getvalue()).decode()
+        payload = {'note': 'Paid using the bill QR; reference 123', 'photo': photo}
+        self.assertEqual(other.post(path + '/proof', json=payload).status_code, 404)
+        self.assertEqual(admin.post(path + '/proof', json=payload).status_code, 403)
+        self.assertEqual(resident.post(path + '/proof', json={'note': 'no photo'}).status_code, 400)
+        self.assertEqual(resident.post(path + '/proof', json={**payload, 'note': 'x' * 501}).status_code, 400)
+        self.assertEqual(resident.post(path + '/proof', json=payload).status_code, 201)
+        self.assertEqual(resident.post(path + '/proof', json=payload).status_code, 409)
+        self.assertEqual(resident.post(path + '/pay').status_code, 409)
+        self.assertEqual(admin.post('/api/payments/mark-paid', json={'payment_id': payment_id}).status_code, 409)
+        for client in (admin, resident):
+            entry = next(p for p in client.get('/api/payments').get_json()['payments'] if p['id'] == payment_id)
+            self.assertEqual(entry['status'], 'pending')
+            self.assertEqual(entry['proof']['status'], 'submitted')
+            self.assertEqual(entry['proof']['note'], payload['note'])
+            self.assertFalse(entry['can_submit_proof'])
+            response = client.get(entry['proof']['photo_url'])
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.mimetype, 'image/jpeg')
+            self.assertTrue(response.cache_control.no_store)
+        for client in (other, guard):
+            self.assertEqual(client.get(path + '/proof/photo').status_code, 404)
+        self.assertEqual(other.post(path + '/proof/review', json={'action': 'approve'}).status_code, 403)
+        self.assertEqual(resident.post(path + '/proof/review', json={'action': 'approve'}).status_code, 403)
+        with app.app_context():
+            self.assertEqual(db.session.get(PaymentProof, payment_id).status, 'submitted')
+            foreign_admin = db.session.get(User, self.ids['res_b'])
+            foreign_admin.role = 'admin'
+            db.session.commit()
+        self.assertEqual(other.get(path + '/proof/photo').status_code, 404)
+        self.assertEqual(other.post(path + '/proof/review', json={'action': 'approve'}).status_code, 404)
+        self.assertEqual(admin.post('/api/admin/promote-resident', json={'user_id': self.ids['res_a']}).status_code, 200)
+        self.assertEqual(resident.post(path + '/proof/review', json={'action': 'approve'}).status_code, 403)
+        self.assertEqual(admin.post('/api/admin/demote-admin', json={'user_id': self.ids['res_a']}).status_code, 200)
+        self.assertTrue(any(n['type']=='payment_proof_received' for n in admin.get('/api/notifications').get_json()['notifications']))
+        self.assertEqual(admin.post(path + '/proof/review', json={'action': 'reject', 'note': 'Send the transaction reference'}).status_code, 200)
+        rejected = next(p for p in resident.get('/api/payments').get_json()['payments'] if p['id'] == payment_id)
+        self.assertEqual(rejected['status'], 'pending')
+        self.assertEqual(rejected['proof']['review_note'], 'Send the transaction reference')
+        self.assertTrue(rejected['can_submit_proof'])
+        self.assertEqual(resident.post(path + '/proof', json=payload).status_code, 201)
+        self.assertEqual(admin.post(path + '/proof/review', json={'action': 'approve'}).status_code, 200)
+        self.assertEqual(admin.post(path + '/proof/review', json={'action': 'approve'}).status_code, 409)
+        self.assertTrue(any(n['type']=='payment_proof_reviewed' for n in resident.get('/api/notifications').get_json()['notifications']))
+        with app.app_context():
+            payment = db.session.get(Payment, payment_id)
+            proof = db.session.get(PaymentProof, payment_id)
+            self.assertEqual((payment.status, payment.payment_method, proof.status), ('paid', 'offline_proof', 'approved'))
+            self.assertEqual(proof.reviewer_id, self.ids['admin_a'])
+            gateway_bill = Payment(payer_id=self.ids['res_a'], payee_id=self.ids['admin_a'], amount=20,
+                                   payment_type='society_bill', society_name='Alpha Society', status='pending')
+            db.session.add(gateway_bill)
+            db.session.flush()
+            gateway_id = gateway_bill.id
+            db.session.add(PaymentCheckout(payment_id=gateway_id, order_id='test_order', amount_paise=2000))
+            db.session.commit()
+        self.assertEqual(resident.post(f'/api/payments/{gateway_id}/proof', json=payload).status_code, 409)
 
     def test_society_bill_recipients_and_gateway_confirmation(self):
         admin = app.test_client()

@@ -42,6 +42,15 @@ function initChatInput() {
     if (typeof io === 'function') {
         const socket = io();
         const refreshNotifications = () => window.dispatchEvent(new Event('urvoic:notifications'));
+        socket.on('notification', notice => {
+            if (notice?.type !== 'payment_proof_received') return;
+            refreshNotifications();
+            if (paymentsView?.classList.contains('active-view') &&
+                    document.getElementById('payment-detail-view')?.style.display !== 'block' &&
+                    !document.querySelector('dialog[open]')) {
+                loadPayments();
+            }
+        });
         socket.on('admin_demotion', refreshNotifications);
         socket.on('connect', refreshNotifications);
         window.urvoicChat.attachSocket(socket);
@@ -1445,6 +1454,8 @@ function denyVisitor(id) {
     .catch(err => showToast('Error denying visitor', 'error'));
 }
 
+const paymentDetails = new Map();
+
 function loadPayments() {
     fetch('/api/payments')
         .then(res => res.json())
@@ -1457,6 +1468,8 @@ function loadPayments() {
 }
 
 function displayPayments(payments) {
+    paymentDetails.clear();
+    for (const payment of payments) paymentDetails.set(Number(payment.id), payment);
     const container = document.getElementById('payment-summary-list-container');
     if (!container) return;
     
@@ -1502,6 +1515,8 @@ function displayPayments(payments) {
                  data-date="${escapeHtml(dateStr)}"
                  data-due-date="${escapeHtml(p.due_date || '')}"
                  data-has-attachment="${Boolean(p.photo_url)}"
+                 role="button" tabindex="0"
+                 onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); showPaymentDetail(this); }"
                  onclick="showPaymentDetail(this)">
                 <div class="profile-pic-placeholder-sm" style="background-color: ${bgColor};">${escapeHtml(initial)}</div>
                 <div class="member-info">
@@ -1509,7 +1524,7 @@ function displayPayments(payments) {
                     <div class="member-detail">Flat ${escapeHtml(p.flat_number)} · ${escapeHtml(p.description || 'Society bill')} · ₹${escapeHtml(p.amount)}</div>
                 </div>
                 <div class="member-actions">
-                    <span class="payment-status-badge ${statusClass}">${p.status === 'paid' ? 'Paid' : 'Pending'}</span>
+                    <span class="payment-status-badge ${statusClass}">${p.status === 'paid' ? 'Paid' : p.proof?.status === 'submitted' ? 'Proof to review' : 'Pending'}</span>
                 </div>
             </div>
         `;
@@ -1542,12 +1557,79 @@ function showPaymentDetail(element) {
     const markPaidBtn = document.getElementById('btn-mark-paid');
     const reminderBtn = document.getElementById('btn-send-reminder');
     
-    if (status === 'paid') {
-        markPaidBtn.style.display = 'none';
-        reminderBtn.style.display = 'none';
-    } else {
-        markPaidBtn.style.display = 'inline-flex';
-        reminderBtn.style.display = 'inline-flex';
+    const proof = paymentDetails.get(Number(id))?.proof;
+    const showActions = status === 'pending' && proof?.status !== 'submitted';
+    markPaidBtn.style.display = showActions ? 'inline-flex' : 'none';
+    reminderBtn.style.display = showActions ? 'inline-flex' : 'none';
+    renderAdminPaymentProof(proof, status);
+    const heading = document.getElementById('payment-detail-title');
+    heading.tabIndex = -1;
+    heading.focus();
+}
+
+function renderAdminPaymentProof(proof, paymentStatus) {
+    const box = document.getElementById('admin-payment-proof');
+    box.hidden = !proof;
+    if (!proof) return;
+    document.getElementById('admin-payment-proof-status').textContent = {
+        submitted: 'Awaiting review. Check the photo against your payment records before approving.',
+        approved: 'Proof approved.', rejected: 'Proof rejected. The resident can submit a new photo if the bill is still unpaid.'
+    }[proof.status] || 'Payment proof received.';
+    for (const [id, label, value] of [
+        ['admin-payment-proof-note', 'Resident note: ', proof.note],
+        ['admin-payment-proof-review-note', 'Review note: ', proof.review_note]
+    ]) {
+        const line = document.getElementById(id);
+        line.hidden = !value;
+        line.textContent = value ? label + value : '';
+    }
+    const link = document.getElementById('admin-payment-proof-photo');
+    link.hidden = !proof.photo_url;
+    if (proof.photo_url) link.href = proof.photo_url;
+    else link.removeAttribute('href');
+    document.getElementById('admin-payment-proof-review').hidden =
+        proof.status !== 'submitted' || paymentStatus !== 'pending';
+    document.getElementById('admin-payment-proof-feedback').value = '';
+    document.getElementById('admin-payment-proof-error').textContent = '';
+}
+
+async function reviewPaymentProof(action) {
+    const detail = document.getElementById('payment-detail-view');
+    const paymentId = Number(detail.dataset.paymentId);
+    const payment = paymentDetails.get(paymentId);
+    const approve = document.getElementById('btn-approve-payment-proof');
+    const reject = document.getElementById('btn-reject-payment-proof');
+    if (approve.disabled || payment?.proof?.status !== 'submitted' || payment.status !== 'pending') return;
+    const input = document.getElementById('admin-payment-proof-feedback');
+    const feedback = document.getElementById('admin-payment-proof-error');
+    if (!input.reportValidity()) return;
+    const isApproval = action === 'approve';
+    const confirmed = await window.urvoicDialog.confirm({
+        title: isApproval ? 'Approve payment proof?' : 'Reject payment proof?',
+        message: isApproval ? 'Only continue after confirming that the payment was received. This will mark the bill paid.'
+            : 'The bill will stay unpaid. The resident can submit a new proof.',
+        confirmLabel: isApproval ? 'Approve and mark paid' : 'Reject proof',
+        destructive: !isApproval
+    });
+    if (!confirmed || approve.disabled || Number(detail.dataset.paymentId) !== paymentId) return;
+    approve.disabled = reject.disabled = true;
+    feedback.textContent = 'Saving review…';
+    try {
+        const response = await fetch('/api/payments/' + paymentId + '/proof/review', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({action, note: input.value.trim()})
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message);
+        detail.style.display = 'none';
+        showToast(result.message || 'Review saved.', 'success');
+        loadPayments();
+    } catch (error) {
+        if (Number(detail.dataset.paymentId) === paymentId) {
+            feedback.textContent = error.message || 'Could not save review. Try again.';
+        }
+    } finally {
+        approve.disabled = reject.disabled = false;
     }
 }
 
@@ -1588,6 +1670,8 @@ function sendReminder(paymentId) {
 }
 
 function initPaymentDetailButtons() {
+    document.getElementById('btn-approve-payment-proof')?.addEventListener('click', () => reviewPaymentProof('approve'));
+    document.getElementById('btn-reject-payment-proof')?.addEventListener('click', () => reviewPaymentProof('reject'));
     const markPaidBtn = document.getElementById('btn-mark-paid');
     const reminderBtn = document.getElementById('btn-send-reminder');
     const cancelBtn = document.getElementById('cancel-payment-detail-btn');

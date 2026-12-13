@@ -114,3 +114,20 @@
 }
 @media (max-width: 590px) { .workspace--resident .resident-profile-card, .resident-view-panel .visitor-preapproval { grid-template-columns: minmax(0,1fr); } }
 @media (max-width: 370px) { .resident-action-grid { grid-template-columns: minmax(0,1fr); } }
+
+
+/* Resident payment-proof controls */
+.resident-payment-proof-form, .resident-payment-proof-status {
+    display: grid; gap: 8px; min-width: 0; padding: 12px;
+    background: #fff; border: 1px solid #d7e8de; border-radius: 9px;
+    color: #254a3d; overflow-wrap: anywhere;
+}
+.resident-payment-proof-form[hidden] { display: none; }
+.resident-payment-proof-form label { display: grid; gap: 5px; min-width: 0; font-size: .84rem; font-weight: 650; }
+.resident-payment-proof-form .form-input { width: 100%; min-width: 0; }
+.resident-payment-proof-status p, .resident-payment-proof-feedback { margin: 0; font-size: .83rem; }
+.resident-payment-proof-status p { white-space: pre-wrap; }
+.resident-payment-proof-status .resident-payment-attachment { justify-self: start; margin-inline-start: -6px; }
+.resident-payment-proof-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.resident-payment-proof-open { min-height: 42px; font-size: .84rem; }
+.resident-payment-proof-feedback:empty { display: none; }

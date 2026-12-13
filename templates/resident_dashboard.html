@@ -13,12 +13,12 @@
     <script src="/static/urvoic-chat.js?v=1" defer></script>
     <link rel="stylesheet" href="/static/urvoic-dialog.css?v=1">
     <script src="/static/urvoic-dialog.js?v=1" defer></script>
-    <script src="/static/resident_dashboard.js?v=payments-layout-1" defer></script>
+    <script src="/static/resident_dashboard.js?v=payment-proof-1" defer></script>
     <link rel="stylesheet" href="/static/dashboard-interactions.css?v=notice-layout-1">
-    <script src="/static/dashboard-interactions.js?v=visitor-host-1" defer></script>
+    <script src="/static/dashboard-interactions.js?v=photo-compression-1" defer></script>
     <link rel="icon" href="/static/urvoic-mark.png">
     <link rel="stylesheet" href="/static/workspace.css">
-    <link rel="stylesheet" href="/static/resident-workspace.css?v=payments-layout-1">
+    <link rel="stylesheet" href="/static/resident-workspace.css?v=payment-proof-1">
     <link rel="stylesheet" href="/static/authenticated-workspace.css?v=1">
     <script src="/static/workspace.js?v=2" defer></script>
     <link rel="stylesheet" href="/static/urvoic-chat.css?v=1">
@@ -187,7 +187,8 @@
                       </div>
                       <div class="form-group">
                           <label for="upload">Upload Photo (Optional)</label>
-                          <input type="file" id="upload" class="form-input" accept="image/*">
+                          <input type="file" id="upload" class="form-input" accept="image/jpeg,image/png,image/webp">
+                <small>JPEG, PNG or WebP up to 10 MB. Large photos are compressed automatically.</small>
                       </div>
                       
                       <button type="submit" class="form-submit-btn">Submit Request</button>
@@ -266,7 +267,8 @@
                       </div>
                       <div class="form-group">
                           <label for="review-upload">Upload Photo (Optional)</label>
-                          <input type="file" id="review-upload" class="form-input" accept="image/*">
+                          <input type="file" id="review-upload" class="form-input" accept="image/jpeg,image/png,image/webp">
+                <small>JPEG, PNG or WebP up to 10 MB. Large photos are compressed automatically.</small>
                       </div>
                       <button type="submit" class="form-submit-btn">Submit Review</button>
                   </form>
@@ -454,7 +456,7 @@
                   <div style="position: relative; width: 120px; margin: 0 auto;">
                       <img id="resident-profile-pic" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3C/svg%3E" style="width: 120px; height: 120px; border-radius: 50%; object-fit: cover; display: none;">
                       <div id="resident-pic-placeholder" class="profile-pic-placeholder" style="width: 120px; height: 120px; font-size: 48px; margin-bottom: 16px;">P</div>
-                      <input type="file" id="resident-photo-input" accept="image/*" style="display: none;">
+                      <input type="file" id="resident-photo-input" accept="image/jpeg,image/png,image/webp" style="display: none;">
                       <button type="button" class="profile-edit-btn" onclick="document.getElementById('resident-photo-input').click()">
                           <i data-lucide="camera"></i>
                       </button>

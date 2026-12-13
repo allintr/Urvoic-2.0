@@ -40,15 +40,72 @@
         showQueuedToast();
     };
 
-    window.readUrvoicPhoto = file => {
-        if (!file) return Promise.resolve(null);
-        if (file.size > 2 * 1024 * 1024) return Promise.reject(new Error('Choose an image under 2 MB.'));
+    const PHOTO_UPLOAD_LIMIT = 10 * 1024 * 1024;
+    const PHOTO_SERVER_LIMIT = 2 * 1024 * 1024;
+    const PHOTO_EDGE = 1600;
+    function readPhotoDataUrl(blob) {
         return new Promise((resolve, reject) => {
             const reader = new FileReader();
             reader.onload = () => resolve(reader.result);
-            reader.onerror = () => reject(new Error('Could not read the image.'));
-            reader.readAsDataURL(file);
+            reader.onerror = () => reject(new Error('Could not read the image. Try selecting it again.'));
+            reader.readAsDataURL(blob);
         });
+    }
+
+    async function photoMimeType(file) {
+        const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+        if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'image/jpeg';
+        if ([137, 80, 78, 71, 13, 10, 26, 10].every((byte, i) => bytes[i] === byte)) return 'image/png';
+        if (String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' &&
+            String.fromCharCode(...bytes.slice(8, 12)) === 'WEBP') return 'image/webp';
+        return null;
+    }
+
+    function loadPhoto(url) {
+        return new Promise((resolve, reject) => {
+            const image = new Image();
+            image.onload = () => resolve(image);
+            image.onerror = () => reject(new Error('This image could not be opened. Choose a valid JPEG, PNG or WebP.'));
+            image.src = url;
+        });
+    }
+
+    window.readUrvoicPhoto = async file => {
+        if (!file) return null;
+        if (file.size > PHOTO_UPLOAD_LIMIT) throw new Error('Choose a photo that is 10 MB or smaller.');
+        const type = await photoMimeType(file);
+        if (!type) throw new Error('Choose a valid JPEG, PNG or WebP photo.');
+        const input = file.slice(0, file.size, type);
+        const url = URL.createObjectURL(input);
+        let canvas;
+        try {
+            const image = await loadPhoto(url);
+            const {naturalWidth: width, naturalHeight: height} = image;
+            if (!width || !height) throw new Error('This image has no usable dimensions.');
+            if (input.size <= PHOTO_SERVER_LIMIT && width * height <= 12_000_000) return await readPhotoDataUrl(input);
+
+            canvas = document.createElement('canvas');
+            const context = canvas.getContext('2d', {alpha: false});
+            if (!context || typeof canvas.toBlob !== 'function') throw new Error('This browser can’t compress photos. Try a smaller image.');
+            let scale = Math.min(1, PHOTO_EDGE / Math.max(width, height));
+            for (let step = 0; step < 4; step++, scale *= .78) {
+                canvas.width = Math.max(1, Math.round(width * scale));
+                canvas.height = Math.max(1, Math.round(height * scale));
+                context.fillStyle = '#fff';
+                context.fillRect(0, 0, canvas.width, canvas.height);
+                context.drawImage(image, 0, 0, canvas.width, canvas.height);
+                for (const quality of [.9, .78, .64]) {
+                    const encoded = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+                    if (encoded?.type === 'image/jpeg' && encoded.size > 0 && encoded.size <= PHOTO_SERVER_LIMIT) {
+                        return await readPhotoDataUrl(encoded);
+                    }
+                }
+            }
+            throw new Error('Could not compress this photo to 2 MB. Try a different image.');
+        } finally {
+            URL.revokeObjectURL(url);
+            if (canvas) canvas.width = canvas.height = 1;
+        }
     };
 
     window.installUrvoicProfileEdit = () => {
@@ -252,7 +309,10 @@
                     const accountRequest = item.type === 'society_application';
                     const businessBill = item.type === 'business_platform_bill';
                     const visitorRequest = item.type === 'visitor_permission' && residentDashboard;
-                    const open = visitorRequest && typeof window.showVisitorLogPage === 'function'
+                    const proofAlert = (item.type === 'payment_proof_received' && adminDashboard) ||
+                        (item.type === 'payment_proof_reviewed' && residentDashboard);
+                    const open = proofAlert && typeof window.showPaymentsPage === 'function'
+                        ? window.showPaymentsPage : visitorRequest && typeof window.showVisitorLogPage === 'function'
                         ? window.showVisitorLogPage : chatAlert && typeof window.showResidentsChatPage === 'function'
                         ? window.showResidentsChatPage
                         : accountRequest && typeof window.showManageMembersPage === 'function'
@@ -263,7 +323,7 @@
                         const linkButton = document.createElement('button');
                         linkButton.type = 'button';
                         linkButton.className = 'btn-secondary notification-open-btn';
-                        linkButton.textContent = visitorRequest ? 'Open visitor requests' : chatAlert ? 'Open chat groups' : businessBill ? 'View platform bills' : 'Review in Members';
+                        linkButton.textContent = proofAlert ? 'Open payments' : visitorRequest ? 'Open visitor requests' : chatAlert ? 'Open chat groups' : businessBill ? 'View platform bills' : 'Review in Members';
                         linkButton.addEventListener('click', () => {
                             panel.classList.remove('active');
                             document.getElementById('notificationOverlay')?.classList.remove('active');

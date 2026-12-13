@@ -19,6 +19,7 @@ import click
 from datetime import timezone
 from sqlalchemy import func, inspect, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import deferred
 import smtplib
 from email.message import EmailMessage
 from urllib.parse import quote_plus
@@ -634,6 +635,18 @@ class Payment(db.Model):
     paid_date = db.Column(db.DateTime)
     maintenance_request_id = db.Column(db.Integer, db.ForeignKey('maintenance_request.id'))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class PaymentProof(db.Model):
+    payment_id = db.Column(db.Integer, db.ForeignKey('payment.id', ondelete='CASCADE'), primary_key=True)
+    photo = deferred(db.Column(db.Text, nullable=False))
+    note = db.Column(db.String(500), nullable=False, default='')
+    status = db.Column(db.String(16), nullable=False)
+    submitted_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    reviewed_at = db.Column(db.DateTime)
+    reviewer_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='SET NULL'))
+    review_note = db.Column(db.String(500), nullable=False, default='')
+    __table_args__ = (db.CheckConstraint("status IN ('submitted', 'approved', 'rejected')"),)
 
 
 class PaymentCheckout(db.Model):
@@ -2667,6 +2680,26 @@ def create_payment():
     return jsonify({'success': True, 'message': 'Bill created', 'payment_id': payment.id})
 
 
+SOCIETY_PAYMENT_TYPES = ('society_bill', 'maintenance')
+
+
+def can_read_payment_proof(payment):
+    return bool(payment and payment.payment_type in SOCIETY_PAYMENT_TYPES and payment.society_name
+                and current_user.is_approved and payment.society_name == current_user.society_name
+                and (current_user.role == 'admin'
+                     or (current_user.role == 'resident' and payment.payer_id == current_user.id)))
+
+
+def payment_proof_metadata(proof):
+    if not proof:
+        return None
+    return {
+        'status': proof.status, 'note': proof.note, 'review_note': proof.review_note,
+        'submitted_at': api_timestamp(proof.submitted_at), 'reviewed_at': api_timestamp(proof.reviewed_at),
+        'photo_url': url_for('payment_proof_photo', payment_id=proof.payment_id)
+    }
+
+
 @app.route('/api/payments', methods=['GET'])
 @login_required
 def get_payments():
@@ -2689,8 +2722,14 @@ def get_payments():
     
     payments = query.order_by(Payment.created_at.desc()).all()
     
+    ids = [p.id for p in payments]
+    proofs = {proof.payment_id: proof for proof in PaymentProof.query.filter(PaymentProof.payment_id.in_(ids)).all()} if ids else {}
+    checkouts = ({row[0] for row in db.session.query(PaymentCheckout.payment_id)
+                  .filter(PaymentCheckout.payment_id.in_(ids)).all()} if ids and current_user.role == 'resident' else set())
     payment_list = []
     for p in payments:
+        proof = proofs.get(p.id)
+        awaiting_review = proof is not None and proof.status == 'submitted'
         payer = User.query.get(p.payer_id) if p.payer_id else None
         payment_list.append({
             'id': p.id,
@@ -2699,7 +2738,11 @@ def get_payments():
             'amount': p.amount,
             'payment_type': p.payment_type,
             'photo_url': url_for('payment_photo', payment_id=p.id) if p.attachment_id else None,
-            'online_available': p.payer_id == current_user.id and p.status == 'pending' and society_checkout_enabled(p),
+            'online_available': (p.payer_id == current_user.id and p.status == 'pending'
+                                 and not awaiting_review and society_checkout_enabled(p)),
+            'proof': payment_proof_metadata(proof),
+            'can_submit_proof': (current_user.role == 'resident' and can_read_payment_proof(p)
+                                 and p.status == 'pending' and not awaiting_review and p.id not in checkouts),
             'payment_method': p.payment_method,
             'description': p.description,
             'status': p.status,
@@ -2816,6 +2859,107 @@ def razorpay_webhook():
     return settle_gateway_payment(checkout, entity) if checkout else (jsonify({'success': False}), 404)
 
 
+@app.route('/api/payments/<int:payment_id>/proof', methods=['POST'])
+@login_required
+def submit_payment_proof(payment_id):
+    if current_user.role != 'resident':
+        return jsonify({'success': False, 'message': 'Only the resident billed can submit proof'}), 403
+    payment = db.session.get(Payment, payment_id, with_for_update=True)
+    if not can_read_payment_proof(payment):
+        return jsonify({'success': False, 'message': 'Bill not found'}), 404
+    proof = db.session.get(PaymentProof, payment.id)
+    if (payment.status != 'pending' or db.session.get(PaymentCheckout, payment.id)
+            or (proof and proof.status != 'rejected')):
+        return jsonify({'success': False, 'message': 'This bill cannot accept new proof right now'}), 409
+    data = request.get_json(silent=True) or {}
+    note = data.get('note', '')
+    if not isinstance(note, str) or len(note.strip()) > 500:
+        return jsonify({'success': False, 'message': 'Keep the payment note within 500 characters'}), 400
+    try:
+        photo = prepare_photo(data.get('photo'))
+        if not photo:
+            raise ValueError('Attach a payment screenshot or photo')
+    except ValueError as error:
+        return jsonify({'success': False, 'message': str(error)}), 400
+    stored = store_photo(photo)
+    previous = proof.photo if proof else None
+    if not proof:
+        proof = PaymentProof(payment_id=payment.id)
+        db.session.add(proof)
+    proof.photo = stored
+    proof.note = note.strip()
+    proof.status = 'submitted'
+    proof.submitted_at = datetime.utcnow()
+    proof.reviewed_at = None
+    proof.reviewer_id = None
+    proof.review_note = ''
+    admins = User.query.filter_by(society_name=payment.society_name, role='admin', is_approved=True).all()
+    for admin in admins:
+        db.session.add(Notification(
+            user_id=admin.id, society_name=payment.society_name, related_id=payment.id,
+            notification_type='payment_proof_received', title='Payment proof received',
+            message=f'Bill #{payment.id}: payment proof is waiting for review.'
+        ))
+    try:
+        log_activity('Payment Proof Submitted', f'Resident submitted proof for bill {payment.id}', current_user)
+    except SQLAlchemyError:
+        db.session.rollback()
+        remove_stored_photo(stored)
+        raise
+    if previous and previous != stored:
+        remove_stored_photo(previous)
+    for admin in admins:
+        emit_notification(admin.id, {'type': 'payment_proof_received'})
+    return jsonify({'success': True, 'message': 'Payment proof sent for Admin review'}), 201
+
+
+@app.route('/api/payments/<int:payment_id>/proof/review', methods=['POST'])
+@login_required
+def review_payment_proof(payment_id):
+    if current_user.role != 'admin':
+        return jsonify({'success': False, 'message': 'Only a society admin can review proof'}), 403
+    payment = db.session.get(Payment, payment_id, with_for_update=True)
+    proof = db.session.get(PaymentProof, payment.id) if can_read_payment_proof(payment) else None
+    if not proof:
+        return jsonify({'success': False, 'message': 'Payment proof not found'}), 404
+    if payment.payer_id == current_user.id:
+        return jsonify({'success': False, 'message': 'Another society admin must review your proof'}), 403
+    if payment.status != 'pending' or proof.status != 'submitted' or db.session.get(PaymentCheckout, payment.id):
+        return jsonify({'success': False, 'message': 'This proof is no longer awaiting review'}), 409
+    data = request.get_json(silent=True) or {}
+    action, note = data.get('action'), data.get('note', '')
+    if action not in ('approve', 'reject') or not isinstance(note, str) or len(note.strip()) > 500:
+        return jsonify({'success': False, 'message': 'Choose approve or reject and keep the note within 500 characters'}), 400
+
+    proof.status = 'approved' if action == 'approve' else 'rejected'
+    proof.review_note = note.strip()
+    proof.reviewed_at = datetime.utcnow()
+    proof.reviewer_id = current_user.id
+    if action == 'approve':
+        payment.status = 'paid'
+        payment.payment_method = 'offline_proof'
+        payment.paid_date = proof.reviewed_at
+        title, message = 'Payment proof approved', f'Bill #{payment.id} has been marked paid.'
+    else:
+        title, message = 'Payment proof needs correction', f'Bill #{payment.id} is still due. Open Payments & Bills to see the review.'
+    Notification.query.filter_by(society_name=payment.society_name, related_id=payment.id,
+                                 notification_type='payment_proof_received', is_read=False).update({'is_read': True})
+    db.session.add(Notification(user_id=payment.payer_id, society_name=payment.society_name, related_id=payment.id,
+                                notification_type='payment_proof_reviewed', title=title, message=message))
+    payer_id = payment.payer_id
+    log_activity('Payment Proof Reviewed', f'{proof.status.capitalize()} proof for bill {payment.id}', current_user)
+    emit_notification(payer_id, {'type': 'payment_proof_reviewed'})
+    return jsonify({'success': True, 'message': title})
+
+
+@app.route('/api/payments/<int:payment_id>/proof/photo')
+@login_required
+def payment_proof_photo(payment_id):
+    payment = db.session.get(Payment, payment_id)
+    proof = db.session.get(PaymentProof, payment_id) if can_read_payment_proof(payment) else None
+    return image_response(proof.photo if proof else None)
+
+
 @app.route('/api/payments/<int:payment_id>/pay', methods=['POST'])
 @login_required
 def pay_payment(payment_id):
@@ -2826,6 +2970,10 @@ def pay_payment(payment_id):
         return jsonify({'success': False, 'message': 'Payment not found'}), 404
     if payment.status != 'pending':
         return jsonify({'success': False, 'message': 'Bill is not pending'}), 409
+    if payment.payment_type in SOCIETY_PAYMENT_TYPES:
+        proof = db.session.get(PaymentProof, payment.id)
+        if proof and proof.status == 'submitted':
+            return jsonify({'success': False, 'message': 'Payment proof is awaiting Admin review'}), 409
     credentials = razorpay_credentials()
     if not credentials or not society_checkout_enabled(payment):
         return jsonify({'success': False, 'message': 'Online payment is unavailable for this bill. Contact Urvoic for platform bills or your society for society bills.'}), 409
@@ -3982,6 +4130,9 @@ def mark_payment_paid():
         return jsonify({'success': True, 'message': 'Payment already recorded'})
     if payment.status != 'pending' or db.session.get(PaymentCheckout, payment.id):
         return jsonify({'success': False, 'message': 'Bill requires payment reconciliation'}), 409
+    proof = db.session.get(PaymentProof, payment.id)
+    if proof and proof.status == 'submitted':
+        return jsonify({'success': False, 'message': 'Review the submitted payment proof first'}), 409
     payment.status = 'paid'
     payment.paid_date = datetime.utcnow()
     payment.payment_method = 'cash'

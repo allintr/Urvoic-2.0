@@ -5,15 +5,15 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ user.society_name or "Society" }} | Urvoic</title>
-    <link rel="stylesheet" href="/static/admin_dashboard.css?v=action-icons-1">
+    <link rel="stylesheet" href="/static/admin_dashboard.css?v=payment-proof-1">
     <script src="/static/workspace-icons.js?v=1" defer></script>
     <script src="/static/vendor/socket.io-4.8.1.min.js" defer></script>
     <script src="/static/urvoic-chat.js?v=1" defer></script>
     <link rel="stylesheet" href="/static/urvoic-dialog.css?v=1">
     <script src="/static/urvoic-dialog.js?v=1" defer></script>
-    <script src="/static/admin_dashboard.js?v=visitor-host-1" defer></script>
+    <script src="/static/admin_dashboard.js?v=payment-proof-1" defer></script>
     <link rel="stylesheet" href="/static/dashboard-interactions.css?v=notice-layout-1">
-    <script src="/static/dashboard-interactions.js?v=visitor-host-1" defer></script>
+    <script src="/static/dashboard-interactions.js?v=photo-compression-1" defer></script>
     <link rel="icon" href="/static/urvoic-mark.png">
     <script src="https://checkout.razorpay.com/v1/checkout.js" defer></script>
     <link rel="stylesheet" href="/static/workspace.css">
@@ -274,6 +274,22 @@
                     <li class="profile-detail-item"><div class="profile-detail-info"><span class="profile-detail-label">Amount</span><span id="detail-amount" class="profile-detail-value">--</span></div><div class="profile-detail-info"><span class="profile-detail-label">Due date</span><span id="detail-month" class="profile-detail-value">--</span></div></li>
                     <li class="profile-detail-item"><div class="profile-detail-info"><span class="profile-detail-label">Status</span><span id="detail-status" class="profile-detail-value">--</span></div><div class="profile-detail-info"><span class="profile-detail-label">Date Paid</span><span id="detail-date" class="profile-detail-value">--</span></div></li>
                 </ul>
+                <section class="admin-payment-proof" id="admin-payment-proof" aria-labelledby="admin-payment-proof-heading" hidden>
+                    <h4 id="admin-payment-proof-heading">Resident payment proof</h4>
+                    <p id="admin-payment-proof-status" role="status"></p>
+                    <p id="admin-payment-proof-note" hidden></p>
+                    <p id="admin-payment-proof-review-note" hidden></p>
+                    <a id="admin-payment-proof-photo" target="_blank" rel="noopener" hidden>Open proof photo</a>
+                    <div id="admin-payment-proof-review" hidden>
+                        <label for="admin-payment-proof-feedback">Note to resident (optional)</label>
+                        <textarea id="admin-payment-proof-feedback" class="form-input" maxlength="500" rows="2"></textarea>
+                        <p id="admin-payment-proof-error" role="status"></p>
+                        <div class="admin-payment-proof-actions">
+                            <button type="button" class="btn-primary" id="btn-approve-payment-proof">Approve proof</button>
+                            <button type="button" class="btn-secondary" id="btn-reject-payment-proof">Reject proof</button>
+                        </div>
+                    </div>
+                </section>
                 <div class="form-button-row" style="margin-top: 20px;">
                     <button class="form-submit-btn" id="btn-send-reminder" style="background: var(--blue);"><i data-lucide="send" style="width: 16px; margin-right: 8px;"></i>Send Reminder</button>
                     <button class="form-submit-btn" id="btn-mark-paid" style="background: var(--dark-green-bg);"><i data-lucide="check" style="width: 16px; margin-right: 8px;"></i>Mark as Paid (Cash)</button>
@@ -334,7 +350,7 @@
             <div class="page-header"><button type="button" class="icon-btn" onclick="showAdminDashboardPage()" aria-label="Back to overview"><i data-lucide="arrow-left"></i></button><div class="page-header-icon"><i data-lucide="user"></i></div><div><h1 class="page-title">My Profile</h1><p class="page-subtitle">Manage your profile and household records.</p></div></div>
             <div class="admin-workband">
               <section class="command-panel admin-identity">
-                <div class="admin-avatar-wrap"><img id="admin-profile-pic" alt="" style="display:none"><div id="admin-pic-placeholder" class="profile-pic-placeholder">{{ user.full_name[:1]|upper }}</div><input type="file" id="admin-photo-input" accept="image/*" hidden></div>
+                <div class="admin-avatar-wrap"><img id="admin-profile-pic" alt="" style="display:none"><div id="admin-pic-placeholder" class="profile-pic-placeholder">{{ user.full_name[:1]|upper }}</div><input type="file" id="admin-photo-input" accept="image/jpeg,image/png,image/webp" hidden></div>
                 <h2>{{ user.full_name }}</h2><p>{{ user.society_name }} · Society admin</p><div class="member-actions"><button type="button" class="btn-secondary" onclick="document.getElementById('admin-photo-input').click()">Change photo</button><button type="button" class="btn-secondary" data-remove-profile-photo hidden>Remove photo</button></div>
               </section>
               <section class="command-panel"><h2>Contact and bio</h2><ul class="profile-details-list">
@@ -422,7 +438,8 @@
             </div>
             <div class="form-group">
                 <label for="bill-photo">Attach Photo (optional)</label>
-                <input type="file" id="bill-photo" class="form-input" accept="image/*">
+                <input type="file" id="bill-photo" class="form-input" accept="image/jpeg,image/png,image/webp">
+                <small>JPEG, PNG or WebP up to 10 MB. Large photos are compressed automatically.</small>
             </div>
             <div class="form-button-row">
                 <button type="submit" class="form-submit-btn" id="submit-bill-btn">

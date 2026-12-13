@@ -14,7 +14,7 @@
     <script src="/static/urvoic-dialog.js?v=1" defer></script>
     <script src="/static/business_dashboard.js?v=platform-billing-1" defer></script>
     <link rel="stylesheet" href="/static/dashboard-interactions.css?v=notice-layout-1">
-    <script src="/static/dashboard-interactions.js?v=business-billing-1" defer></script>
+    <script src="/static/dashboard-interactions.js?v=photo-compression-1" defer></script>
     <link rel="icon" href="/static/urvoic-mark.png">
     <link rel="stylesheet" href="/static/workspace.css">
     <link rel="stylesheet" href="/static/role-operations.css?v=1">
@@ -154,7 +154,7 @@
                   <div style="position: relative; width: 100px; margin: 0 auto;">
                       <img id="business-profile-pic" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3C/svg%3E" style="width: 100px; height: 100px; border-radius: 50%; object-fit: cover; display: none;">
                       <div id="business-pic-placeholder" class="profile-pic-placeholder" style="background-color: var(--blue);">-</div>
-                      <input type="file" id="business-photo-input" accept="image/*" style="display: none;">
+                      <input type="file" id="business-photo-input" accept="image/jpeg,image/png,image/webp" style="display: none;">
                       <button type="button" class="profile-edit-btn" aria-label="Upload profile photo" onclick="document.getElementById('business-photo-input').click();"> <i data-lucide="camera"></i> </button>
                     <button type="button" class="photo-remove-btn" data-remove-profile-photo aria-label="Remove profile photo">Remove photo</button>
                   </div>

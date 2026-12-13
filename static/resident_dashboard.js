@@ -669,13 +669,89 @@ async function loadResidentPayments() {
         return Number.isNaN(date.getTime()) ? '' : calendarDate.format(date);
     };
 
+    function attachProofForm(item, card, actions) {
+        const toggle = element('button', 'btn-secondary resident-payment-proof-open',
+            item.proof?.status === 'rejected' ? 'Resubmit payment proof' : 'Send payment proof');
+        toggle.type = 'button';
+        const form = element('form', 'resident-payment-proof-form');
+        form.id = 'resident-proof-form-' + item.id;
+        form.hidden = true;
+        toggle.setAttribute('aria-controls', form.id);
+        toggle.setAttribute('aria-expanded', 'false');
+        const fileLabel = element('label', '', 'Proof photo');
+        const file = element('input', 'form-input');
+        file.type = 'file';
+        file.accept = 'image/jpeg,image/png,image/webp';
+        file.required = true;
+        fileLabel.append(file);
+        const hint = element('small', '', 'JPEG, PNG or WebP up to 10 MB. Large photos are compressed automatically.');
+        const noteLabel = element('label', '', 'Note (optional)');
+        const note = element('textarea', 'form-input');
+        note.rows = 2;
+        note.maxLength = 500;
+        note.placeholder = 'e.g. UPI reference or payment date';
+        noteLabel.append(note);
+        const feedback = element('p', 'resident-payment-proof-feedback');
+        feedback.setAttribute('aria-live', 'polite');
+        const buttons = element('div', 'resident-payment-proof-buttons');
+        const submit = element('button', 'btn-primary', 'Submit proof');
+        submit.type = 'submit';
+        const cancel = element('button', 'btn-secondary', 'Cancel');
+        cancel.type = 'button';
+        buttons.append(submit, cancel);
+        form.append(fileLabel, hint, noteLabel, feedback, buttons);
+
+        function setOpen(open) {
+            form.hidden = !open;
+            toggle.setAttribute('aria-expanded', String(open));
+            if (open) file.focus();
+            else toggle.focus();
+        }
+
+        toggle.addEventListener('click', () => setOpen(form.hidden));
+        cancel.addEventListener('click', () => setOpen(false));
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            if (submit.disabled) return;
+            const selected = file.files[0];
+            if (!selected) return;
+            submit.disabled = cancel.disabled = toggle.disabled = true;
+            feedback.textContent = 'Preparing and sending proof…';
+            try {
+                const photo = await window.readUrvoicPhoto(selected);
+                const response = await fetch('/api/payments/' + item.id + '/proof', {
+                    method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({photo, note: note.value.trim()})
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message);
+                showToast(result.message || 'Proof sent for review.', 'success');
+                await loadResidentPayments();
+                const updated = document.querySelector('[data-payment-id="' + Number(item.id) + '"] .resident-payment-proof-status');
+                if (updated) {
+                    updated.tabIndex = -1;
+                    updated.focus();
+                }
+            } catch (error) {
+                feedback.textContent = error.message || 'Could not send proof. Try again.';
+            } finally {
+                submit.disabled = cancel.disabled = toggle.disabled = false;
+            }
+        });
+        actions.append(toggle);
+        card.append(actions, form);
+    }
+
     function makeBill(item, isPending) {
         const card = element('article', 'payment-card resident-payment-card');
+        card.dataset.paymentId = Number(item.id);
+        const proof = item.proof;
+        const proofPending = proof?.status === 'submitted';
         const top = element('div', 'resident-payment-eyebrow');
         const ref = (item.payment_type === 'maintenance' ? 'Maintenance' : 'Society bill') + ' #' + item.id;
         const paid = ['paid', 'completed'].includes(item.status);
         const status = element('span', 'resident-payment-badge',
-            isPending ? 'Due' : paid ? 'Paid' : ({
+            proofPending ? 'Proof under review' : isPending ? 'Due' : paid ? 'Paid' : ({
                 failed: 'Failed', cancelled: 'Cancelled', refunded: 'Refunded'
             }[item.status] || 'Recorded'));
         status.dataset.tone = isPending ? 'due' : paid ? 'paid' : 'neutral';
@@ -709,16 +785,37 @@ async function loadResidentPayments() {
             attachment.append(icon('clipboard-list'), document.createTextNode('View attachment'));
             actions.append(attachment);
         }
-        if (isPending && item.online_available) {
+        if (isPending && item.online_available && !proofPending) {
             const pay = element('button', 'btn-primary resident-payment-pay');
             pay.type = 'button';
             pay.append(icon('credit-card'), document.createTextNode('Pay now'));
             pay.addEventListener('click', () => payNow(item.id));
             actions.append(pay);
-        } else if (isPending) {
+        } else if (isPending && !proofPending) {
             actions.append(element('span', 'resident-payment-unavailable', 'Online payment unavailable'));
         }
-        if (actions.childElementCount) card.append(actions);
+
+        if (proof) {
+            const proofBox = element('div', 'resident-payment-proof-status');
+            const label = {submitted: 'Proof sent to Admin', approved: 'Payment proof approved',
+                rejected: 'Payment proof rejected'}[proof.status];
+            if (label) proofBox.append(element('strong', '', label));
+            if (proof.status === 'submitted') {
+                proofBox.append(element('p', '', 'This bill will remain unpaid until Admin verifies your proof. Do not pay again while it is under review.'));
+            }
+            if (proof.note) proofBox.append(element('p', '', 'Your note: ' + proof.note));
+            if (proof.review_note) proofBox.append(element('p', '', 'Admin note: ' + proof.review_note));
+            if (proof.photo_url) {
+                const receipt = element('a', 'resident-payment-attachment', 'View submitted proof');
+                receipt.href = proof.photo_url;
+                receipt.target = '_blank';
+                receipt.rel = 'noopener';
+                proofBox.append(receipt);
+            }
+            card.append(proofBox);
+        }
+        if (isPending && item.can_submit_proof && !proofPending) attachProofForm(item, card, actions);
+        else if (actions.childElementCount) card.append(actions);
         return card;
     }
 
@@ -1311,6 +1408,14 @@ function initSocketIO() {
         const socket = io();
 
     socket.on('gate_status_changed', () => window.dispatchEvent(new Event('urvoic:notifications')));
+    socket.on('notification', notice => {
+        if (notice?.type !== 'payment_proof_reviewed') return;
+        window.dispatchEvent(new Event('urvoic:notifications'));
+        if (paymentsView?.classList.contains('active-view') &&
+                !document.querySelector('.resident-payment-proof-form:not([hidden]), dialog[open]')) {
+            loadResidentPayments();
+        }
+    });
     socket.on('admin_promotion', () => window.dispatchEvent(new Event('urvoic:notifications')));
     window.urvoicChat.attachSocket(socket);
         
