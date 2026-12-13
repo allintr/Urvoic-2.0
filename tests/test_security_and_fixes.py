@@ -627,6 +627,18 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertNotIn('fetch(', response.get_data(as_text=True))
 
+    def test_society_picker_matches_registered_society_and_exposes_listbox(self):
+        client = app.test_client()
+        html = client.get('/').get_data(as_text=True)
+        self.assertIn('id="signup-society-search"', html)
+        self.assertIn('aria-controls="signup-society-results"', html)
+        self.assertIn('role="listbox" aria-label="Matching societies" hidden', html)
+        self.assertIn('/static/society-picker.css', html)
+        data = client.get('/api/societies', query_string={'search': 'Alpha Soc'}).get_json()
+        self.assertEqual([item['name'] for item in data['societies']], ['Alpha Society'])
+        data = client.get('/api/societies', query_string={'search': 'No place & QA'}).get_json()
+        self.assertEqual(data['societies'], [])
+
     def test_society_registration_forms_location_and_optional_counts(self):
         client = app.test_client()
         page = client.get('/').get_data(as_text=True)

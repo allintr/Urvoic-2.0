@@ -13,8 +13,9 @@
     <link rel="manifest" href="/static/manifest.json">
     <title>Urvoic - Community Platform</title>
     <link rel="stylesheet" href="/static/style.css">
-    <link rel="stylesheet" href="/static/dashboard-interactions.css?v=chat-1">
-    <script src="/static/dashboard-interactions.js?v=chat-1" defer></script>
+    <link rel="stylesheet" href="/static/society-picker.css?v=1">
+    <link rel="stylesheet" href="/static/dashboard-interactions.css?v=notice-layout-1">
+    <script src="/static/dashboard-interactions.js?v=notice-layout-1" defer></script>
     <link rel="stylesheet" href="/static/workspace.css">
 </head>
 
@@ -489,8 +490,19 @@
                                     placeholder="Enter your phone number" required></div>
                             <div class="form-group"><label>Password</label><input type="password" class="form-input"
                                     placeholder="Create a password" required></div>
-                            <div class="form-group"><label>Select Your Society</label><input type="text"
-                                    class="form-input" placeholder="Search for your society..." required></div>
+                            <div class="form-group society-picker">
+                                <label for="signup-society-search">Select your society</label>
+                                <input id="signup-society-search" name="society_name" type="text" class="form-input"
+                                    placeholder="Search by society name" autocomplete="off" spellcheck="false"
+                                    role="combobox" aria-autocomplete="list" aria-expanded="false"
+                                    aria-controls="signup-society-results" aria-describedby="signup-society-help" required>
+                                <p id="signup-society-help" class="society-picker-help">Type at least 2 letters, then choose your society.</p>
+                                <div class="society-picker-panel" hidden>
+                                    <p id="signup-society-status" class="society-picker-status" role="status" aria-live="polite"></p>
+                                    <ul id="signup-society-results" class="society-picker-results" role="listbox" aria-label="Matching societies" hidden></ul>
+                                    <button type="button" class="society-picker-register" hidden>Register a society</button>
+                                </div>
+                            </div>
 
                             <div class="form-group" id="residentFlatGroup"><label>Flat / House Number</label><input
                                     type="text" class="form-input" placeholder="e.g., A-101 or 12B" required></div>

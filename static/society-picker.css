@@ -1,0 +1,14 @@
+.society-picker { min-width: 0; }
+.society-picker [hidden] { display: none !important; }
+.society-picker-help { margin: 4px 0 0; color: #4e6259; font-size: .79rem; line-height: 1.4; }
+.society-picker-panel { min-width: 0; margin-top: 5px; background: #fff; border: 1px solid #c4d8cd; border-radius: 10px; box-shadow: 0 6px 18px #143c2910; }
+.society-picker-status { margin: 0; padding: 8px 12px; color: #39564a; font-size: .76rem; line-height: 1.4; }
+.society-picker-status:empty { display: none; }
+.society-picker-results { list-style: none; margin: 0; padding: 0 4px 4px; max-height: 180px; overflow-y: auto; overscroll-behavior: contain; scrollbar-color: #8ca99a #f1f6f3; }
+.society-picker-option { min-height: 44px; display: grid; gap: 4px; align-content: center; padding: 8px; border-radius: 6px; color: #172d24; cursor: pointer; line-height: 1.25; overflow-wrap: anywhere; }
+.society-picker-option + .society-picker-option { border-top: 1px solid #e9efeb; }
+.society-picker-option strong { font-size: .9rem; }
+.society-picker-option span { color: #4e6259; font-size: .76rem; }
+.society-picker-option:hover, .society-picker-option[aria-selected="true"] { background: #e5f3eb; box-shadow: inset 2px 0 #126547; }
+.society-picker-register { display: block; margin: 0 8px 7px; border: 1px solid #a7c9b6; background: #f0f8f3; color: #10563e; padding: 7px 10px; min-height: 36px; font: inherit; font-size: .8rem; font-weight: 700; border-radius: 7px; cursor: pointer; }
+.society-picker-register:focus-visible { outline: 2px solid #126547; outline-offset: 2px; }

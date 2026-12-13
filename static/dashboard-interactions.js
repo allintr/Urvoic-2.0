@@ -188,14 +188,27 @@
                 if (!renderPanel) return;
                 const elements = result.notifications.map(item => {
                     const li = document.createElement('li');
-                    li.className = 'notification-item';
+                    li.className = 'notification-item notification-entry';
+                    li.classList.toggle('notification-entry--unread', !item.is_read);
+                    const header = document.createElement('div');
+                    header.className = 'notification-entry__header';
                     const title = document.createElement('strong');
+                    title.className = 'notification-entry__title';
                     title.textContent = item.title;
+                    header.append(title);
+                    if (item.created_at && !Number.isNaN(Date.parse(item.created_at))) {
+                        const time = document.createElement('time');
+                        time.className = 'notification-entry__time';
+                        time.dateTime = item.created_at;
+                        time.textContent = window.urvoicTimestamp(item.created_at);
+                        header.append(time);
+                    }
                     const detail = document.createElement('p');
+                    detail.className = 'notification-entry__body';
                     detail.textContent = item.message;
-                    const time = document.createElement('time');
-                    time.textContent = window.urvoicTimestamp(item.created_at);
-                    li.append(title, detail, time);
+                    const actions = document.createElement('div');
+                    actions.className = 'notification-entry__actions';
+                    li.append(header, detail);
                     const chatAlert = ['chat_join_request', 'chat_join_approved'].includes(item.type);
                     const accountRequest = item.type === 'society_application';
                     const open = chatAlert && typeof window.showResidentsChatPage === 'function'
@@ -215,7 +228,7 @@
                             const current = document.querySelector('.view-section.active-view h1');
                             if (current) { current.tabIndex = -1; current.focus(); }
                         });
-                        li.append(linkButton);
+                        actions.append(linkButton);
                     }
                     if (!item.is_read) {
                         const button = document.createElement('button');
@@ -223,23 +236,34 @@
                         button.className = 'btn-secondary';
                         button.textContent = 'Mark as read';
                         button.addEventListener('click', async () => {
+                            const hadFocus = document.activeElement === button;
                             button.disabled = true;
                             try {
                                 const reply = await fetch('/api/notifications/' + item.id + '/read', {method: 'POST'});
                                 if (!reply.ok) throw new Error();
+                                const restoreFocus = hadFocus && (document.activeElement === document.body || document.activeElement === button);
                                 button.remove();
+                                li.classList.remove('notification-entry--unread');
+                                if (!actions.children.length) actions.remove();
+                                if (restoreFocus && panel.classList.contains('active')) {
+                                    const remaining = actions.querySelector('button');
+                                    if (remaining) remaining.focus();
+                                    else { li.tabIndex = -1; li.focus(); }
+                                }
                                 setUnread(unread - 1);
                             } catch {
                                 button.disabled = false;
                                 window.urvoicToast('Could not update the notification.', 'error');
                             }
                         });
-                        li.append(button);
+                        actions.append(button);
                     }
+                    if (actions.children.length) li.append(actions);
                     return li;
                 });
                 if (!elements.length) {
                     const empty = document.createElement('li');
+                    empty.className = 'notification-entry-empty';
                     empty.textContent = 'No notifications yet.';
                     elements.push(empty);
                 }

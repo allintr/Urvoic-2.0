@@ -818,49 +818,135 @@ navigateToInfo = function(pageKey) {
 
 // --- Society Search ---
 function setupSocietySearch() {
-  const societyInputs = document.querySelectorAll('input[placeholder*="Search for"][placeholder*="society"], input[placeholder*="society"]');
-  societyInputs.forEach(input => {
-    input.addEventListener('input', async (e) => {
-      const searchTerm = e.target.value.toLowerCase();
-      if (searchTerm.length < 2) return;
-      try {
-        const response = await fetch(`/api/societies?search=${searchTerm}`);
-        const data = await response.json();
-        if (data.success) {
-          showSocietyDropdown(input, data.societies);
-        }
-      } catch (error) {
-        console.log('Error fetching societies:', error);
-      }
-    });
-  });
-}
+  const input = document.getElementById('signup-society-search');
+  if (!input) return;
+  const picker = input.closest('.society-picker');
+  const panel = picker.querySelector('.society-picker-panel');
+  const list = document.getElementById('signup-society-results');
+  const status = document.getElementById('signup-society-status');
+  const register = picker.querySelector('.society-picker-register');
+  let timer, pending, version = 0, results = [], active = -1, selectedName = '';
+  let composing = false;
 
-function showSocietyDropdown(input, societies) {
-  let dropdown = input.nextElementSibling;
-  if (!dropdown || !dropdown.classList.contains('society-dropdown')) {
-    dropdown = document.createElement('div');
-    dropdown.className = 'society-dropdown';
-    dropdown.style.cssText = 'position:absolute;background:white;border:1px solid #ddd;border-radius:8px;max-height:200px;overflow-y:auto;z-index:1000;width:' + input.offsetWidth + 'px;';
-    input.parentElement.style.position = 'relative';
-    input.parentElement.insertBefore(dropdown, input.nextElementSibling);
+  function announce(message) {
+    status.textContent = message;
   }
-  
-  dropdown.innerHTML = '';
-  if (societies.length === 0) {
-    dropdown.innerHTML = `<div style="padding:10px;color:#999;text-align:center;">Can't find your society? <a onclick="navigateToLogin('register', 'resident')" style="color:var(--brand);cursor:pointer;font-weight:600;">Register it now!</a></div>`;
-  } else {
-    societies.forEach(society => {
-      const item = document.createElement('div');
-      item.style.cssText = 'padding:10px;border-bottom:1px solid #eee;cursor:pointer;';
-      item.innerHTML = `<div style="font-weight:600;">${escapeHtml(society.name)}</div><div style="font-size:12px;color:#888;">${escapeHtml(society.address || 'Address not available')}</div>`;
-      item.onclick = () => {
-        input.value = society.name;
-        dropdown.style.display = 'none';
-      };
-      dropdown.appendChild(item);
-    });
+  function clearResults() {
+    results = [];
+    active = -1;
+    input.removeAttribute('aria-activedescendant');
+    input.setAttribute('aria-expanded', 'false');
+    list.replaceChildren();
+    list.hidden = true;
   }
+  function close() {
+    version++;
+    clearTimeout(timer);
+    pending?.abort();
+    pending = undefined;
+    clearResults();
+    announce('');
+    register.hidden = true;
+    panel.hidden = true;
+  }
+  function choose(index) {
+    const choice = results[index];
+    if (!choice) return;
+    selectedName = choice.name;
+    input.value = choice.name;
+    close();
+    input.focus();
+    // Keep the live region mounted for confirmation without reopening the results.
+    panel.hidden = false;
+    announce('Selected ' + choice.name + '.');
+  }
+  function highlight(index) {
+    active = index;
+    for (const [i, element] of [...list.children].entries()) {
+      element.setAttribute('aria-selected', String(i === active));
+    }
+    const element = list.children[active];
+    if (element) {
+      input.setAttribute('aria-activedescendant', element.id);
+      const target = element.getBoundingClientRect(), bounds = list.getBoundingClientRect();
+      if (target.top < bounds.top) list.scrollTop -= bounds.top - target.top;
+      if (target.bottom > bounds.bottom) list.scrollTop += target.bottom - bounds.bottom;
+    }
+  }
+  async function search(term, requestVersion) {
+    pending = new AbortController();
+    const controller = pending;
+    try {
+      const response = await fetch('/api/societies?' + new URLSearchParams({search:term}), {signal:controller.signal});
+      const data = await response.json();
+      if (requestVersion !== version || document.activeElement !== input) return;
+      if (!response.ok || !data.success || !Array.isArray(data.societies)) throw new Error();
+      results = data.societies.filter(item => typeof item.name === 'string' && item.name.trim()).slice(0, 8);
+      if (!results.length) {
+        announce('No matching societies. Try a different spelling or register your society.');
+        register.hidden = false;
+        return;
+      }
+      announce(results.length === 1 ? '1 match' : results.length + ' matches shown');
+      results.forEach((item, index) => {
+        const option = document.createElement('li');
+        option.id = 'signup-society-option-' + index;
+        option.className = 'society-picker-option';
+        option.setAttribute('role', 'option');
+        option.setAttribute('aria-selected', 'false');
+        const name = document.createElement('strong');
+        name.textContent = item.name;
+        option.append(name);
+        if (typeof item.address === 'string' && item.address.trim()) {
+          const subtitle = document.createElement('span');
+          subtitle.textContent = item.address;
+          option.append(subtitle);
+        }
+        option.addEventListener('pointerdown', event => { if (event.pointerType === 'mouse') event.preventDefault(); });
+        option.addEventListener('click', () => choose(index));
+        list.append(option);
+      });
+      list.hidden = false;
+      input.setAttribute('aria-expanded', 'true');
+    } catch (error) {
+      if (error.name === 'AbortError' || requestVersion !== version) return;
+      announce('Search is unavailable. Try again or enter your exact society name.');
+    } finally {
+      if (pending === controller) pending = undefined;
+    }
+  }
+  function queueSearch() {
+    close();
+    const term = input.value.trim();
+    if (term.length < 2 || composing) return;
+    panel.hidden = false;
+    announce('Searching societies…');
+    const requestVersion = version;
+    timer = setTimeout(() => search(term, requestVersion), 200);
+  }
+  input.addEventListener('compositionstart', () => { composing = true; close(); });
+  input.addEventListener('compositionend', () => { composing = false; selectedName = ''; queueSearch(); });
+  input.addEventListener('input', () => { selectedName = ''; if (!composing) queueSearch(); });
+  input.addEventListener('focus', () => { if (input.value !== selectedName && input.value.trim().length >= 2) queueSearch(); });
+  input.addEventListener('keydown', event => {
+    if (event.isComposing || composing) return;
+    if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); close(); return; }
+    if (list.hidden || !results.length) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      highlight(active < 0 ? (event.key === 'ArrowDown' ? 0 : results.length - 1)
+        : (active + (event.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length);
+    } else if (event.key === 'Enter' && active >= 0) {
+      event.preventDefault();
+      choose(active);
+    }
+  });
+  picker.addEventListener('focusout', () => {
+    setTimeout(() => { if (!picker.contains(document.activeElement)) close(); }, 0);
+  });
+  document.addEventListener('pointerdown', event => { if (!picker.contains(event.target)) close(); });
+  input.form.addEventListener('reset', () => { selectedName = ''; close(); });
+  register.addEventListener('click', () => { close(); navigateToLogin('register', 'resident'); });
 }
 
 // --- Initial Setup ---
