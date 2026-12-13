@@ -209,6 +209,51 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
     def login_as(self, client, email, password="pass123"):
         return client.post("/api/login", json={"email": email, "password": password})
 
+    def test_promotion_updates_active_session_and_delivers_one_private_notice(self):
+        admin, resident, unrelated = (app.test_client() for _ in range(3))
+        for client, email in ((admin, 'admin_a@test.com'), (resident, 'res_a@test.com'),
+                              (unrelated, 'res_b@test.com')):
+            self.assertEqual(self.login_as(client, email).status_code, 200)
+        resident_socket = socketio.test_client(app, flask_test_client=resident)
+        unrelated_socket = socketio.test_client(app, flask_test_client=unrelated)
+        try:
+            self.assertEqual(resident.get('/dashboard/admin').status_code, 302)
+            self.assertIn('data-account-role="resident"', resident.get('/dashboard/resident').get_data(as_text=True))
+            payload = {'user_id': self.ids['res_a']}
+            self.assertEqual(admin.post('/api/admin/promote-resident', json=payload).status_code, 200)
+            self.assertIn('admin_promotion', [event['name'] for event in resident_socket.get_received()])
+            self.assertNotIn('admin_promotion', [event['name'] for event in unrelated_socket.get_received()])
+            self.assertEqual(admin.post('/api/admin/promote-user', json=payload).status_code, 200)
+            self.assertNotIn('admin_promotion', [event['name'] for event in resident_socket.get_received()])
+            result = resident.get('/api/notifications').get_json()
+            self.assertEqual(result['role'], 'admin')
+            promotion = result['admin_promotion']
+            self.assertEqual(promotion['title'], 'You’ve been promoted to Admin')
+            self.assertEqual(sum(n['type'] == 'admin_promotion' for n in result['notifications']), 1)
+            self.assertIsNone(unrelated.get('/api/notifications').get_json()['admin_promotion'])
+            self.assertEqual(resident.get('/dashboard/resident').location, '/dashboard/admin')
+            self.assertEqual(resident.get('/dashboard/admin').status_code, 200)
+            self.assertFalse(resident.get('/api/current-user').get_json()['user']['is_main_admin'])
+            self.assertEqual(resident.post(f"/api/notifications/{promotion['id']}/read").status_code, 200)
+            self.assertIsNone(resident.get('/api/notifications').get_json()['admin_promotion'])
+            self.assertEqual(resident.get('/dashboard/resident').status_code, 200)
+            self.assertEqual(self.login_as(app.test_client(), 'res_a@test.com').get_json()['redirect_url'],
+                             '/dashboard/admin')
+        finally:
+            resident_socket.disconnect()
+            unrelated_socket.disconnect()
+
+    def test_promotion_requires_approved_same_society_resident_and_admin_actor(self):
+        admin, resident = app.test_client(), app.test_client()
+        for client, email in ((admin, 'admin_a@test.com'), (resident, 'res_a@test.com')):
+            self.assertEqual(self.login_as(client, email).status_code, 200)
+        for route in ('/api/admin/promote-user', '/api/admin/promote-resident'):
+            self.assertEqual(resident.post(route, json={'user_id': self.ids['res_a']}).status_code, 403)
+            for user in ('res_b', 'guard_a', 'biz'):
+                self.assertEqual(admin.post(route, json={'user_id': self.ids[user]}).status_code, 404)
+            self.assertEqual(admin.post(route, json={'user_id': True}).status_code, 400)
+        self.assertEqual(resident.get('/api/notifications').get_json()['role'], 'resident')
+
     def test_society_admin_can_create_and_assign_maintenance_from_own_workspace(self):
         admin, other, resident, provider = (app.test_client() for _ in range(4))
         for client, address in ((admin, 'admin_a@test.com'), (other, 'res_b@test.com'),

@@ -13,9 +13,9 @@
     <script src="/static/urvoic-chat.js?v=1" defer></script>
     <link rel="stylesheet" href="/static/urvoic-dialog.css?v=1">
     <script src="/static/urvoic-dialog.js?v=1" defer></script>
-    <script src="/static/resident_dashboard.js?v=contact-two-1" defer></script>
+    <script src="/static/resident_dashboard.js?v=admin-promotion-1" defer></script>
     <link rel="stylesheet" href="/static/dashboard-interactions.css?v=notice-layout-1">
-    <script src="/static/dashboard-interactions.js?v=notice-layout-1" defer></script>
+    <script src="/static/dashboard-interactions.js?v=admin-promotion-1" defer></script>
     <link rel="icon" href="/static/urvoic-mark.png">
     <link rel="stylesheet" href="/static/workspace.css">
     <link rel="stylesheet" href="/static/resident-workspace.css?v=1">
@@ -23,7 +23,7 @@
     <script src="/static/workspace.js?v=2" defer></script>
     <link rel="stylesheet" href="/static/urvoic-chat.css?v=1">
 </head>
-<body class="urvoic-dashboard workspace workspace--resident">
+<body class="urvoic-dashboard workspace workspace--resident" data-account-role="{{ user.role }}">
 <script>
     window.currentUserId = {{ current_user_id|tojson }};
 </script>

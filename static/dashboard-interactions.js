@@ -157,6 +157,34 @@
         const trigger = document.querySelector('.site-header #header-notify-btn, .site-header [aria-label="Notifications"]');
         let loading = null;
         let unread = 0;
+        let showingPromotion = false;
+        const residentDashboard = document.body.classList.contains('workspace--resident');
+        const adminDashboard = document.body.classList.contains('workspace--admin');
+        const residentAtLoad = residentDashboard && document.body.dataset.accountRole === 'resident';
+
+        async function showAdminPromotion(promotion) {
+            if (!adminDashboard || !promotion || showingPromotion || document.querySelector('dialog[open]')) return;
+            const key = 'promotion:' + promotion.id;
+            if (seenInDocument.has(key)) return;
+            showingPromotion = true;
+            seenInDocument.add(key);
+            try {
+                if (typeof HTMLDialogElement !== 'undefined' && HTMLDialogElement.prototype.showModal) {
+                    await window.urvoicDialog.alert({
+                        title: promotion.title, message: promotion.message, confirmLabel: 'Continue to dashboard'
+                    });
+                } else {
+                    window.urvoicToast(promotion.title, 'success');
+                }
+                const reply = await fetch('/api/notifications/' + promotion.id + '/read', {method: 'POST'});
+                if (!reply.ok) throw new Error();
+                await refresh(panel.classList.contains('active'));
+            } catch {
+                // The saved notification can be seen again on the next visit if acknowledgement failed.
+            } finally {
+                showingPromotion = false;
+            }
+        }
         const seenInDocument = new Set();
         function setUnread(value) {
             unread = Math.max(0, Number(value) || 0);
@@ -177,13 +205,18 @@
             try {
                 if (!loading) {
                     loading = (async () => {
-                        const response = await fetch('/api/notifications');
+                        const response = await fetch('/api/notifications', {cache: 'no-store'});
                         if (!response.ok) throw new Error();
                         return response.json();
                     })().finally(() => { loading = null; });
                 }
                 const result = await loading;
+                if (residentDashboard && result.role === 'admin' && (residentAtLoad || result.admin_promotion)) {
+                    window.location.replace('/dashboard/admin');
+                    return;
+                }
                 setUnread(result.unread_count);
+                void showAdminPromotion(result.admin_promotion);
                 showFirstApproval(result.notifications);
                 if (!renderPanel) return;
                 const elements = result.notifications.map(item => {
@@ -278,8 +311,9 @@
         refreshVisible();
         window.addEventListener('focus', refreshVisible);
         window.addEventListener('urvoic:notifications', refreshVisible);
-        if (document.body.classList.contains('workspace--admin')) {
-            window.setInterval(() => { if (!document.hidden) refreshVisible(); }, 30000);
+        if (adminDashboard || residentAtLoad) {
+            document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshVisible(); });
+            window.setInterval(() => { if (!document.hidden) refreshVisible(); }, residentAtLoad ? 10000 : 30000);
         }
         new MutationObserver(() => { if (panel.classList.contains('active')) refresh(true); })
             .observe(panel, {attributes: true, attributeFilter: ['class']});

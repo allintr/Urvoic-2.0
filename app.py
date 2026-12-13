@@ -1135,29 +1135,8 @@ def current_user_info():
 @app.route('/api/admin/promote-user', methods=['POST'])
 @login_required
 def promote_user():
-    if current_user.role != 'admin' or not current_user.is_main_admin:
-        return jsonify({
-            'success': False,
-            'message': 'Unauthorized'
-        }), 403
+    return promote_resident_account(require_main_admin=True)
 
-    data = request.get_json()
-    user = User.query.get(data['user_id'])
-
-    if not user or user.society_name != current_user.society_name:
-        return jsonify({
-            'success': False,
-            'message': 'User not found'
-        }), 404
-
-    user.role = 'admin'
-    user.is_main_admin = False
-    db.session.commit()
-
-    return jsonify({
-        'success': True,
-        'message': 'User promoted to co-admin successfully'
-    })
 
 
 @app.route('/api/admin/demote-user', methods=['POST'])
@@ -2105,6 +2084,14 @@ def create_notification(user_id, title, message, notification_type, society_name
     return notification
 
 
+def unread_admin_promotion(user):
+    if user.role != 'admin' or not user.is_approved:
+        return None
+    return Notification.query.filter_by(
+        user_id=user.id, society_name=user.society_name, notification_type='admin_promotion', is_read=False
+    ).order_by(Notification.id.desc()).first()
+
+
 @app.route('/api/notifications', methods=['GET'])
 @login_required
 def get_notifications():
@@ -2112,8 +2099,12 @@ def get_notifications():
         user_id=current_user.id
     ).order_by(Notification.created_at.desc()).limit(50).all()
     
+    promotion = unread_admin_promotion(current_user)
     return jsonify({
         'success': True,
+        'role': current_user.role,
+        'admin_promotion': {'id': promotion.id, 'title': promotion.title, 'message': promotion.message}
+        if promotion else None,
         'notifications': [{
             'id': n.id,
             'title': n.title,
@@ -3312,6 +3303,8 @@ def resident_dashboard():
             'resident', 'admin'
     ]:
         return redirect('/')
+    if unread_admin_promotion(current_user):
+        return redirect(url_for('admin_dashboard'))
     return render_template('resident_dashboard.html', user=current_user)
 
 
@@ -3569,19 +3562,40 @@ def reject_join_request():
 @app.route('/api/admin/promote-resident', methods=['POST'])
 @login_required
 def promote_resident():
-    if current_user.role != 'admin':
+    return promote_resident_account()
+
+
+def promote_resident_account(require_main_admin=False):
+    if (current_user.role != 'admin' or not current_user.is_approved or not current_user.society_name
+            or (require_main_admin and not current_user.is_main_admin)):
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    data = request.get_json()
-    user = User.query.get(data['user_id'])
-    
-    if not user or user.society_name != current_user.society_name or user.user_type != 'resident':
-        return jsonify({'success': False, 'message': 'User not found'}), 404
-    
+
+    data = request.get_json(silent=True)
+    user_id = data.get('user_id') if isinstance(data, dict) else None
+    if type(user_id) is not int or user_id <= 0:
+        return jsonify({'success': False, 'message': 'Invalid resident ID'}), 400
+    user = User.query.filter_by(
+        id=user_id, society_name=current_user.society_name, user_type='resident', is_approved=True
+    ).with_for_update().first()
+    if not user or user.role not in ('resident', 'admin'):
+        return jsonify({'success': False, 'message': 'Resident not found'}), 404
+    if user.role == 'admin':
+        return jsonify({'success': True, 'message': 'This member is already an Admin'})
+
     user.role = 'admin'
-    db.session.commit()
-    log_activity('Admin Promoted', f"Promoted {user.full_name} to Admin", current_user)
-    
+    user.is_main_admin = False
+    Notification.query.filter_by(user_id=user.id, notification_type='admin_promotion', is_read=False).update(
+        {'is_read': True}
+    )
+    db.session.add(Notification(
+        user_id=user.id, society_name=user.society_name, notification_type='admin_promotion',
+        title='You’ve been promoted to Admin',
+        message='You now have Admin access for your society.'
+    ))
+    target_id = user.id
+    log_activity('Admin Promoted', f'Promoted {user.full_name} to Admin', current_user)
+    socketio.emit('admin_promotion', room=f'user_{target_id}')
+
     return jsonify({'success': True, 'message': 'Resident promoted to Admin'})
 
 

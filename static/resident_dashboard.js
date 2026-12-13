@@ -1260,9 +1260,11 @@ function initSocketIO() {
         const socket = io();
 
     socket.on('gate_status_changed', () => window.dispatchEvent(new Event('urvoic:notifications')));
+    socket.on('admin_promotion', () => window.dispatchEvent(new Event('urvoic:notifications')));
     window.urvoicChat.attachSocket(socket);
         
         socket.on('connect', function() {
+            window.dispatchEvent(new Event('urvoic:notifications'));
             console.log('Socket.IO connected');
             if (window.currentUserId) {
                 socket.emit('join_user_room', { user_id: window.currentUserId });
