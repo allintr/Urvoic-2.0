@@ -1,0 +1,18 @@
+<section class="demo-actions" aria-labelledby="demo-actions-title">
+    <h2 id="demo-actions-title">Try an action</h2>
+    {% for title, description, action, confirmation in demo_actions %}
+    <details class="demo-action">
+        <summary>{{ title }}</summary>
+        <p>{{ description }}</p>
+        {% if action %}
+        <button type="button" class="demo-simulate" data-confirmation="{{ confirmation }}">{{ action }}</button>
+        <p class="demo-feedback" role="status"></p>
+        {% endif %}
+    </details>
+    {% endfor %}
+</section>
+<nav class="demo-switcher" aria-label="Switch role demo">
+    {% for key, title in [('resident', 'Resident'), ('admin', 'Society admin'), ('guard', 'Security guard'), ('business', 'Business')] %}
+    <a href="{{ url_for('demo_' ~ key) }}"{% if key == demo_role %} aria-current="page"{% endif %}>{{ title }}</a>
+    {% endfor %}
+</nav>

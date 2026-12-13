@@ -546,22 +546,22 @@
 
                         <form id="societyRegisterForm" class="login-form"
                             onsubmit="handleSocietyRegister(event)">
-                            <div class="form-group"><label>Society / Apartment Name</label><input type="text"
-                                    class="form-input" placeholder="e.g., Sunshine Residency" required></div>
-                            <div class="form-group"><label>Address</label><input type="text" class="form-input"
-                                    placeholder="Complete address" required></div>
-
-                            <div class="form-group"><label>Your Flat / House Number</label><input type="text"
-                                    class="form-input" placeholder="e.g., A-101" required></div>
-
-                            <div class="form-group"><label>Admin Name</label><input type="text" class="form-input"
-                                    placeholder="President / Secretary Name" required></div>
-                            <div class="form-group"><label>Admin Email</label><input type="email" class="form-input"
-                                    placeholder="Used for login & communication" required></div>
-                            <div class="form-group"><label>Admin Phone Number</label><input type="tel"
-                                    class="form-input" placeholder="For verification" required></div>
-                            <div class="form-group"><label>Password</label><input type="password" class="form-input"
-                                    placeholder="Create admin's first password" required></div>
+                            <div class="form-group"><label for="societyName">Society / Apartment Name</label><input id="societyName" name="society_name" type="text"
+                                    class="form-input" placeholder="e.g., Sunshine Residency" maxlength="200" required></div>
+                            <div class="form-group"><label for="societyAddress">Street Address</label><input id="societyAddress" name="address" type="text" class="form-input"
+                                    placeholder="Building, street and locality" autocomplete="street-address" maxlength="500" required></div>
+                            <div class="form-group"><label for="societyLocation">City, State and PIN Code</label><input id="societyLocation" name="city_state_pincode" type="text" class="form-input"
+                                    placeholder="e.g., Pune, Maharashtra 411001" maxlength="200" required></div>
+                            <div class="form-group"><label for="societyAdminFlat">Your Flat / House Number</label><input id="societyAdminFlat" name="admin_flat_number" type="text"
+                                    class="form-input" placeholder="e.g., A-101" maxlength="50" required></div>
+                            <div class="form-group"><label for="societyAdminName">Admin Name</label><input id="societyAdminName" name="admin_name" type="text" class="form-input"
+                                    placeholder="President / Secretary Name" autocomplete="name" maxlength="100" required></div>
+                            <div class="form-group"><label for="societyAdminEmail">Admin Email</label><input id="societyAdminEmail" name="admin_email" type="email" class="form-input"
+                                    placeholder="Used for login &amp; communication" autocomplete="email" maxlength="120" required></div>
+                            <div class="form-group"><label for="societyAdminPhone">Admin Phone Number</label><input id="societyAdminPhone" name="admin_phone" type="tel"
+                                    class="form-input" placeholder="For verification" autocomplete="tel" maxlength="20" required></div>
+                            <div class="form-group"><label for="societyAdminPassword">Password</label><input id="societyAdminPassword" name="password" type="password" class="form-input"
+                                    placeholder="At least 8 characters" autocomplete="new-password" minlength="8" required></div>
                             <button type="submit" class="form-submit-btn">Register Society</button>
                         </form>
                     </div>
@@ -605,7 +605,7 @@
         </div>
     </div>
 
-    <script src="/static/script.js"></script>
+    <script src="{{ url_for('static', filename='script.js', v='society-registration-1') }}"></script>
     <script>
         let demoOpener;
         function showDemoPopup() {

@@ -275,10 +275,10 @@ async function handleResidentSignup(event) {
     const data = await response.json();
     
     if (data.success) {
-      if (data.user && data.user.is_approved === false) {
-        showToast('Account created! Waiting for admin approval.', 'success');
+      if (data.requires_approval || !data.user || data.user.is_approved === false) {
         form.reset();
-        closeAllModals();
+        form.querySelector('.role-btn').click();
+        showToast(data.message || 'Request submitted. Waiting for society admin approval.', 'success');
       } else {
         showToast('Account created successfully! Redirecting...', 'success');
         setTimeout(() => { redirectToDashboard(data.user); }, 1000);
@@ -448,27 +448,17 @@ async function handleSocietyRegister(event) {
   btn.innerText = 'Registering society...';
   btn.disabled = true;
   
-  const inputs = form.querySelectorAll('input');
-  
-  const societyName = inputs[0].value;
-  const address = inputs[1].value;
-  const adminFlatNumber = inputs[2].value;
-  const adminName = inputs[3].value;
-  const adminEmail = inputs[4].value;
-  const adminPhone = inputs[5].value;
-  const password = inputs[6].value;
-  
+  const fields = Object.fromEntries(new FormData(form));
+  for (const name of Object.keys(fields)) {
+    if (name !== 'password') fields[name] = fields[name].trim();
+  }
   try {
     const response = await fetch('/api/register-society', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        society_name: societyName, address, city_state_pincode: '',
-        total_blocks: 0, total_flats: 0, admin_flat_number: adminFlatNumber,
-        admin_name: adminName, admin_email: adminEmail, admin_phone: adminPhone, password
-      })
+      body: JSON.stringify(fields)
     });
-    
+
     const data = await response.json();
     
     if (data.success) {

@@ -71,6 +71,8 @@ if not _secret_key:
 
 app.config.update(
     SECRET_KEY=_secret_key,
+    # A concurrent dashboard GET must not refresh a cookie after sign-out.
+    SESSION_REFRESH_EACH_REQUEST=False,
     SESSION_COOKIE_SAMESITE='Lax',
     REMEMBER_COOKIE_SAMESITE='Lax',
     SESSION_COOKIE_SECURE=IS_PRODUCTION,
@@ -803,7 +805,8 @@ def signup():
         )
         db.session.add(approval_request)
         db.session.commit()
-        return jsonify({'success': True, 'message': 'Request submitted! Admin will review your application.'})
+        return jsonify({'success': True, 'requires_approval': True,
+                        'message': 'Request submitted! Your society admin will review it.'})
 
     db.session.commit()
     session.permanent = True
@@ -960,12 +963,28 @@ def reset_password():
 
 @app.route('/api/register-society', methods=['POST'])
 def register_society():
-    data = request.get_json(silent=True) or {}
-    required = ('admin_email', 'admin_name', 'admin_phone', 'society_name', 'admin_flat_number',
-                'address', 'city_state_pincode', 'password')
-    if any(not isinstance(data.get(key), str) or not data[key].strip() for key in required):
-        return jsonify({'success': False, 'message': 'Complete all required society fields'}), 400
-    data = {**data, **{key: data[key].strip() for key in required if key != 'password'}}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'Invalid society registration details'}), 400
+    required = {
+        'society_name': ('Society / Apartment Name', 200), 'address': ('Street Address', 500),
+        'city_state_pincode': ('City, State and PIN Code', 200), 'admin_flat_number': ('Flat / House Number', 50),
+        'admin_name': ('Admin Name', 100), 'admin_email': ('Admin Email', 120),
+        'admin_phone': ('Admin Phone Number', 20), 'password': ('Password', None),
+    }
+    for key, (label, limit) in required.items():
+        value = data.get(key)
+        if not isinstance(value, str) or not value.strip():
+            return jsonify({'success': False, 'message': f'Enter {label}.', 'field': key}), 400
+        if key != 'password':
+            data[key] = value.strip()
+        if limit is not None and len(data[key]) > limit:
+            return jsonify({'success': False, 'message': f'{label} must be at most {limit} characters.', 'field': key}), 400
+    for key, label in (('total_blocks', 'blocks'), ('total_flats', 'flats')):
+        value = data.get(key, 0)
+        if type(value) is not int or not 0 <= value <= 2147483647:
+            return jsonify({'success': False, 'message': f'Enter a valid number of {label}.', 'field': key}), 400
+        data[key] = value
     email = data['admin_email'].lower()
     if '@' not in email or len(data['password']) < 8:
         return jsonify({'success': False, 'message': 'Use a valid email and a password of at least 8 characters'}), 400

@@ -385,6 +385,77 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
         payload.update(admin_email='another@test.com', society_name=' new society ')
         self.assertEqual(client.post('/api/register-society', json=payload).status_code, 409)
 
+    def test_dashboard_reads_do_not_refresh_cookie_after_signout(self):
+        client = app.test_client()
+        self.login_as(client, 'admin_a@test.com')
+        for endpoint in ('/dashboard/admin', '/api/current-user', '/api/admin/stats'):
+            response = client.get(endpoint)
+            self.assertEqual(response.status_code, 200)
+            self.assertFalse(any(value.startswith('session=') or value.startswith('remember_token=')
+                                 for value in response.headers.getlist('Set-Cookie')))
+        self.assertEqual(client.post('/api/logout').status_code, 200)
+        self.assertEqual(client.get('/api/current-user').status_code, 401)
+
+    def test_new_resident_and_guard_are_explicitly_pending(self):
+        for role, flat in (('resident', 'A-106'), ('guard', '')):
+            with self.subTest(role=role):
+                client = app.test_client()
+                email = f'new-{role}@example.test'
+                response = client.post('/api/signup', json={
+                    'email': email, 'password': 'synthetic-password', 'full_name': 'Test Person',
+                    'phone': '9876543210', 'user_type': 'resident', 'role': role,
+                    'society_name': 'Alpha Society', 'flat_number': flat,
+                })
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(response.get_json()['requires_approval'])
+                self.assertNotIn('user', response.get_json())
+                self.assertEqual(client.get('/api/current-user').status_code, 401)
+                login = client.post('/api/login', json={'email': email, 'password': 'synthetic-password'})
+                self.assertEqual(login.status_code, 403)
+                self.assertIn('pending', login.get_json()['message'])
+
+    def test_four_demo_roles_use_direct_links_and_local_actions(self):
+        client = app.test_client()
+        for role in ('resident', 'admin', 'guard', 'business'):
+            with self.subTest(role=role):
+                response = client.get(f'/demo_{role}')
+                self.assertEqual(response.status_code, 200)
+                html = response.get_data(as_text=True)
+                self.assertEqual(html.count('<details class="demo-action">'), 4)
+                self.assertNotIn('history.back()', html)
+                self.assertIn(f'href="/demo_{role}" aria-current="page"', html)
+                self.assertIn('class="demo-home-link" href="/"', html)
+                self.assertIn('/static/role-demos.js', html)
+        with client.get('/static/role-demos.js') as response:
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn('fetch(', response.get_data(as_text=True))
+
+    def test_society_registration_forms_location_and_optional_counts(self):
+        client = app.test_client()
+        page = client.get('/').get_data(as_text=True)
+        self.assertIn('name="city_state_pincode"', page)
+        payload = {
+            'admin_email': ' browser-owner@test.com ', 'admin_name': 'Browser Owner',
+            'admin_phone': '1234567890', 'admin_flat_number': 'a-101',
+            'society_name': 'Browser Society', 'address': '1 Test Road',
+            'city_state_pincode': '', 'password': 'password123',
+        }
+        rejected = client.post('/api/register-society', json=payload)
+        self.assertEqual(rejected.status_code, 400)
+        self.assertEqual(rejected.get_json()['field'], 'city_state_pincode')
+        self.assertEqual(client.post('/api/register-society', json=['invalid']).status_code, 400)
+        payload['city_state_pincode'] = ' Pune, Maharashtra 411001 '
+        self.assertEqual(client.post('/api/register-society', json={**payload, 'total_flats': 'bad'}).status_code, 400)
+        self.assertEqual(client.post('/api/register-society', json=payload).status_code, 200)
+        self.assertEqual(client.get('/dashboard/admin').status_code, 200)
+        with app.app_context():
+            society = Society.query.filter_by(name='Browser Society').one()
+            owner = User.query.filter_by(email='browser-owner@test.com').one()
+            self.assertEqual(society.city_state_pincode, 'Pune, Maharashtra 411001')
+            self.assertEqual((society.total_blocks, society.total_flats), (0, 0))
+            self.assertEqual(owner.society_id, society.id)
+            self.assertEqual(owner.flat_number, 'A-101')
+
     def test_guard_registration_resident_permission_and_checkout(self):
         resident = app.test_client()
         self.login_as(resident, 'res_a@test.com')
