@@ -1142,34 +1142,7 @@ def promote_user():
 @app.route('/api/admin/demote-user', methods=['POST'])
 @login_required
 def demote_user():
-    if current_user.role != 'admin' or not current_user.is_main_admin:
-        return jsonify({
-            'success': False,
-            'message': 'Unauthorized'
-        }), 403
-
-    data = request.get_json()
-    user = User.query.get(data['user_id'])
-
-    if not user or user.society_name != current_user.society_name:
-        return jsonify({
-            'success': False,
-            'message': 'User not found'
-        }), 404
-
-    if user.is_main_admin:
-        return jsonify({
-            'success': False,
-            'message': 'Cannot demote main admin'
-        }), 400
-
-    user.role = 'resident'
-    db.session.commit()
-
-    return jsonify({
-        'success': True,
-        'message': 'User demoted to resident successfully'
-    })
+    return demote_admin_account(require_main_admin=True)
 
 
 @app.route('/api/admin/transfer-main-admin', methods=['POST'])
@@ -2084,12 +2057,28 @@ def create_notification(user_id, title, message, notification_type, society_name
     return notification
 
 
-def unread_admin_promotion(user):
-    if user.role != 'admin' or not user.is_approved:
+ROLE_NOTICE_TYPES = {'admin': 'admin_promotion', 'resident': 'admin_demotion'}
+
+
+def unread_role_change(user):
+    notice_type = ROLE_NOTICE_TYPES.get(user.role)
+    if not notice_type or not user.is_approved:
         return None
     return Notification.query.filter_by(
-        user_id=user.id, society_name=user.society_name, notification_type='admin_promotion', is_read=False
+        user_id=user.id, society_name=user.society_name, notification_type=notice_type, is_read=False
     ).order_by(Notification.id.desc()).first()
+
+
+def record_role_change(user, role, title, message):
+    user.role = role
+    Notification.query.filter(
+        Notification.user_id == user.id, Notification.is_read.is_(False),
+        Notification.notification_type.in_(tuple(ROLE_NOTICE_TYPES.values()))
+    ).update({'is_read': True})
+    db.session.add(Notification(
+        user_id=user.id, society_name=user.society_name, notification_type=ROLE_NOTICE_TYPES[role],
+        title=title, message=message
+    ))
 
 
 @app.route('/api/notifications', methods=['GET'])
@@ -2099,12 +2088,13 @@ def get_notifications():
         user_id=current_user.id
     ).order_by(Notification.created_at.desc()).limit(50).all()
     
-    promotion = unread_admin_promotion(current_user)
+    role_notice = unread_role_change(current_user)
+    notice = {'id': role_notice.id, 'title': role_notice.title, 'message': role_notice.message} if role_notice else None
     return jsonify({
         'success': True,
         'role': current_user.role,
-        'admin_promotion': {'id': promotion.id, 'title': promotion.title, 'message': promotion.message}
-        if promotion else None,
+        'role_change': notice,
+        'admin_promotion': notice if current_user.role == 'admin' else None,
         'notifications': [{
             'id': n.id,
             'title': n.title,
@@ -3303,7 +3293,7 @@ def resident_dashboard():
             'resident', 'admin'
     ]:
         return redirect('/')
-    if unread_admin_promotion(current_user):
+    if current_user.role == 'admin' and unread_role_change(current_user):
         return redirect(url_for('admin_dashboard'))
     return render_template('resident_dashboard.html', user=current_user)
 
@@ -3313,6 +3303,8 @@ def resident_dashboard():
 def admin_dashboard():
     if not current_user.is_approved:
         return redirect(url_for('index'))
+    if current_user.role == 'resident' and current_user.user_type == 'resident':
+        return redirect(url_for('resident_dashboard'))
     if current_user.role != 'admin':
         return redirect('/')
     return render_template('admin_dashboard.html', user=current_user)
@@ -3582,16 +3574,9 @@ def promote_resident_account(require_main_admin=False):
     if user.role == 'admin':
         return jsonify({'success': True, 'message': 'This member is already an Admin'})
 
-    user.role = 'admin'
     user.is_main_admin = False
-    Notification.query.filter_by(user_id=user.id, notification_type='admin_promotion', is_read=False).update(
-        {'is_read': True}
-    )
-    db.session.add(Notification(
-        user_id=user.id, society_name=user.society_name, notification_type='admin_promotion',
-        title='You’ve been promoted to Admin',
-        message='You now have Admin access for your society.'
-    ))
+    record_role_change(user, 'admin', 'You’ve been promoted to Admin',
+                       'You now have Admin access for your society.')
     target_id = user.id
     log_activity('Admin Promoted', f'Promoted {user.full_name} to Admin', current_user)
     socketio.emit('admin_promotion', room=f'user_{target_id}')
@@ -3602,24 +3587,36 @@ def promote_resident_account(require_main_admin=False):
 @app.route('/api/admin/demote-admin', methods=['POST'])
 @login_required
 def demote_admin():
-    if current_user.role != 'admin':
+    return demote_admin_account()
+
+
+def demote_admin_account(require_main_admin=False):
+    if (current_user.role != 'admin' or not current_user.is_approved or not current_user.society_name
+            or (require_main_admin and not current_user.is_main_admin)):
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    data = request.get_json()
-    user = User.query.get(data['user_id'])
-    
-    if not user or user.society_name != current_user.society_name or user.role != 'admin':
-        return jsonify({'success': False, 'message': 'User not found'}), 404
-    
+
+    data = request.get_json(silent=True)
+    user_id = data.get('user_id') if isinstance(data, dict) else None
+    if type(user_id) is not int or user_id <= 0:
+        return jsonify({'success': False, 'message': 'Invalid admin ID'}), 400
+    user = User.query.filter_by(
+        id=user_id, society_name=current_user.society_name, user_type='resident', is_approved=True
+    ).with_for_update().first()
+    if not user or user.role not in ('admin', 'resident'):
+        return jsonify({'success': False, 'message': 'Admin not found'}), 404
     if user.id == current_user.id:
         return jsonify({'success': False, 'message': 'Cannot demote yourself'}), 400
-    
     if user.is_main_admin:
         return jsonify({'success': False, 'message': 'The primary society admin cannot be demoted'}), 400
-    user.role = 'resident'
-    db.session.commit()
-    log_activity('Admin Demoted', f"Demoted {user.full_name} to Resident", current_user)
-    
+    if user.role == 'resident':
+        return jsonify({'success': True, 'message': 'This member is already a Resident'})
+
+    record_role_change(user, 'resident', 'Your role has changed to Resident',
+                       'Your Admin access has ended. You still have Resident access to your society.')
+    target_id = user.id
+    log_activity('Admin Demoted', f'Demoted {user.full_name} to Resident', current_user)
+    socketio.emit('admin_demotion', room=f'user_{target_id}')
+
     return jsonify({'success': True, 'message': 'Admin demoted to Resident'})
 
 

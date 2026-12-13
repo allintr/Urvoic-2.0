@@ -254,6 +254,46 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
             self.assertEqual(admin.post(route, json={'user_id': True}).status_code, 400)
         self.assertEqual(resident.get('/api/notifications').get_json()['role'], 'resident')
 
+    def test_demotion_revokes_admin_access_and_notifies_only_the_affected_session(self):
+        main, member, unrelated = (app.test_client() for _ in range(3))
+        for client, email in ((main, 'admin_a@test.com'), (member, 'res_a@test.com'),
+                              (unrelated, 'res_b@test.com')):
+            self.assertEqual(self.login_as(client, email).status_code, 200)
+        payload = {'user_id': self.ids['res_a']}
+        self.assertEqual(main.post('/api/admin/promote-resident', json=payload).status_code, 200)
+        self.assertEqual(member.get('/api/admin/stats').status_code, 200)
+        member_socket = socketio.test_client(app, flask_test_client=member)
+        other_socket = socketio.test_client(app, flask_test_client=unrelated)
+        try:
+            self.assertEqual(member.post('/api/admin/demote-admin', json=payload).status_code, 400)
+            self.assertEqual(member.post('/api/admin/demote-admin', json={'user_id': self.ids['admin_a']}).status_code, 400)
+            self.assertEqual(unrelated.post('/api/admin/demote-admin', json=payload).status_code, 403)
+            self.assertEqual(main.post('/api/admin/demote-admin', json=payload).status_code, 200)
+            self.assertIn('admin_demotion', [e['name'] for e in member_socket.get_received()])
+            self.assertNotIn('admin_demotion', [e['name'] for e in other_socket.get_received()])
+            self.assertEqual(main.post('/api/admin/demote-user', json=payload).status_code, 200)
+            self.assertNotIn('admin_demotion', [e['name'] for e in member_socket.get_received()])
+            self.assertEqual(member.get('/api/admin/stats').status_code, 403)
+            self.assertEqual(member.get('/dashboard/admin').location, '/dashboard/resident')
+            self.assertEqual(member.get('/dashboard/resident').status_code, 200)
+            notices = member.get('/api/notifications').get_json()
+            self.assertEqual(notices['role'], 'resident')
+            self.assertIsNone(notices['admin_promotion'])
+            new = notices['role_change']
+            self.assertEqual(new['title'], 'Your role has changed to Resident')
+            old = next(n for n in notices['notifications'] if n['type'] == 'admin_promotion')
+            self.assertTrue(old['is_read'])
+            self.assertEqual(sum(n['type'] == 'admin_demotion' for n in notices['notifications']), 1)
+            self.assertIsNone(unrelated.get('/api/notifications').get_json()['role_change'])
+            member.post(f"/api/notifications/{new['id']}/read")
+            self.assertIsNone(member.get('/api/notifications').get_json()['role_change'])
+            self.assertEqual(main.post('/api/admin/promote-resident', json=payload).status_code, 200)
+            self.assertEqual(member.get('/api/notifications').get_json()['role_change']['title'],
+                             'You’ve been promoted to Admin')
+        finally:
+            member_socket.disconnect()
+            other_socket.disconnect()
+
     def test_society_admin_can_create_and_assign_maintenance_from_own_workspace(self):
         admin, other, resident, provider = (app.test_client() for _ in range(4))
         for client, address in ((admin, 'admin_a@test.com'), (other, 'res_b@test.com'),

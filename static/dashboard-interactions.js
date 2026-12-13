@@ -157,32 +157,32 @@
         const trigger = document.querySelector('.site-header #header-notify-btn, .site-header [aria-label="Notifications"]');
         let loading = null;
         let unread = 0;
-        let showingPromotion = false;
+        let showingRoleNotice = false;
         const residentDashboard = document.body.classList.contains('workspace--resident');
         const adminDashboard = document.body.classList.contains('workspace--admin');
         const residentAtLoad = residentDashboard && document.body.dataset.accountRole === 'resident';
 
-        async function showAdminPromotion(promotion) {
-            if (!adminDashboard || !promotion || showingPromotion || document.querySelector('dialog[open]')) return;
-            const key = 'promotion:' + promotion.id;
+        async function showRoleNotice(notice) {
+            if (!notice || showingRoleNotice || document.querySelector('dialog[open]')) return;
+            const key = 'role-notice:' + notice.id;
             if (seenInDocument.has(key)) return;
-            showingPromotion = true;
+            showingRoleNotice = true;
             seenInDocument.add(key);
             try {
                 if (typeof HTMLDialogElement !== 'undefined' && HTMLDialogElement.prototype.showModal) {
                     await window.urvoicDialog.alert({
-                        title: promotion.title, message: promotion.message, confirmLabel: 'Continue to dashboard'
+                        title: notice.title, message: notice.message, confirmLabel: 'Continue to dashboard'
                     });
                 } else {
-                    window.urvoicToast(promotion.title, 'success');
+                    window.urvoicToast(notice.title, 'success');
                 }
-                const reply = await fetch('/api/notifications/' + promotion.id + '/read', {method: 'POST'});
+                const reply = await fetch('/api/notifications/' + notice.id + '/read', {method: 'POST'});
                 if (!reply.ok) throw new Error();
                 await refresh(panel.classList.contains('active'));
             } catch {
                 // The saved notification can be seen again on the next visit if acknowledgement failed.
             } finally {
-                showingPromotion = false;
+                showingRoleNotice = false;
             }
         }
         const seenInDocument = new Set();
@@ -211,12 +211,18 @@
                     })().finally(() => { loading = null; });
                 }
                 const result = await loading;
-                if (residentDashboard && result.role === 'admin' && (residentAtLoad || result.admin_promotion)) {
+                if (residentDashboard && result.role === 'admin' && (residentAtLoad || result.role_change)) {
                     window.location.replace('/dashboard/admin');
                     return;
                 }
+                if (adminDashboard && result.role === 'resident') {
+                    window.location.replace('/dashboard/resident');
+                    return;
+                }
                 setUnread(result.unread_count);
-                void showAdminPromotion(result.admin_promotion);
+                if ((adminDashboard && result.role === 'admin') || (residentDashboard && result.role === 'resident')) {
+                    void showRoleNotice(result.role_change);
+                }
                 showFirstApproval(result.notifications);
                 if (!renderPanel) return;
                 const elements = result.notifications.map(item => {
@@ -313,7 +319,7 @@
         window.addEventListener('urvoic:notifications', refreshVisible);
         if (adminDashboard || residentAtLoad) {
             document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshVisible(); });
-            window.setInterval(() => { if (!document.hidden) refreshVisible(); }, residentAtLoad ? 10000 : 30000);
+            window.setInterval(() => { if (!document.hidden) refreshVisible(); }, 10000);
         }
         new MutationObserver(() => { if (panel.classList.contains('active')) refresh(true); })
             .observe(panel, {attributes: true, attributeFilter: ['class']});

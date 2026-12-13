@@ -39,7 +39,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function initChatInput() {
     window.urvoicChat.init();
-    if (typeof io === 'function') window.urvoicChat.attachSocket(io());
+    if (typeof io === 'function') {
+        const socket = io();
+        const refreshNotifications = () => window.dispatchEvent(new Event('urvoic:notifications'));
+        socket.on('admin_demotion', refreshNotifications);
+        socket.on('connect', refreshNotifications);
+        window.urvoicChat.attachSocket(socket);
+    }
 }
 
 function initBackButtonHandling() {
