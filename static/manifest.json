@@ -6,7 +6,7 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "theme_color": "#142e25",
+  "theme_color": "#ffffff",
   "background_color": "#fbf4e3",
   "icons": [
     {"src": "/static/urvoic-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
