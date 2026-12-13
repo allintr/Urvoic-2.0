@@ -7,14 +7,17 @@
     <title>{{ user.society_name or "Society" }} | Urvoic</title>
     <link rel="stylesheet" href="/static/admin_dashboard.css?v=workspace-1">
     <script src="/static/workspace-icons.js?v=1" defer></script>
-    <script src="/static/admin_dashboard.js?v=workspace-1" defer></script>
-    <link rel="stylesheet" href="/static/dashboard-interactions.css">
-    <script src="/static/dashboard-interactions.js" defer></script>
+    <script src="/static/vendor/socket.io-4.8.1.min.js" defer></script>
+    <script src="/static/urvoic-chat.js?v=1" defer></script>
+    <script src="/static/admin_dashboard.js?v=chat-1" defer></script>
+    <link rel="stylesheet" href="/static/dashboard-interactions.css?v=chat-1">
+    <script src="/static/dashboard-interactions.js?v=chat-1" defer></script>
     <link rel="icon" href="/static/urvoic-mark.png">
     <script src="https://checkout.razorpay.com/v1/checkout.js" defer></script>
     <link rel="stylesheet" href="/static/workspace.css">
     <link rel="stylesheet" href="/static/authenticated-workspace.css?v=1">
     <script src="/static/workspace.js?v=2" defer></script>
+    <link rel="stylesheet" href="/static/urvoic-chat.css?v=1">
 </head>
 <body class="urvoic-dashboard workspace workspace--admin">
 <script>
@@ -268,51 +271,47 @@
   </div>
   
   <div id="residents-chat-view" class="view-section">
-      <main class="page-main">
-          <div class="container">
-              <div class="page-header">
-                  <button class="icon-btn" onclick="showAdminDashboardPage()" style="background: var(--glass); color: var(--dark); border: 1px solid var(--glass);">
-                       <i data-lucide="arrow-left"></i>
-                  </button>
-                  <div class="page-header-icon" style="background-color: var(--blue-bg); color: var(--blue);">
-                      <i data-lucide="message-square"></i>
-                  </div>
-                  <div>
-                      <h1 class="page-title">Residents Chat</h1>
-                      <p class="page-subtitle">Monitor all group conversations</p>
-                  </div>
-              </div>
-              
-              <div class="chat-list-container command-panel">
-                  <p style="text-align:center;color:#999;padding:20px;">Loading chat groups...</p>
-              </div>
-          </div>
-      </main>
-  </div> 
-  
+    <main class="page-main"><div class="container uc-overview">
+      <header class="uc-overview-head">
+        <button type="button" class="uc-back" aria-label="Back to overview" onclick="showAdminDashboardPage()">←</button>
+        <div><p class="uc-kicker">Community messaging</p><h1>Residents chat</h1><p>Find conversations in your society.</p></div>
+        <div class="uc-overview-actions"><button type="button" class="uc-room-action" id="urvoic-chat-refresh">Refresh</button><button type="button" class="uc-primary" id="urvoic-create-open">New group</button></div>
+      </header>
+      <p id="urvoic-chat-overview-status" class="uc-status" role="status"></p>
+      <section class="uc-room-panel" aria-labelledby="uc-conversations-heading">
+        <h2 id="uc-conversations-heading">Conversations</h2>
+        <div id="chat-groups-list"><p class="uc-empty">Loading conversations…</p></div>
+      </section>
+      <section class="uc-room-panel" aria-labelledby="uc-requests-heading">
+        <h2 id="uc-requests-heading">Join requests</h2><div id="urvoic-join-requests"><p class="uc-empty">Loading requests…</p></div>
+      </section>
+    </div></main>
+    <dialog id="urvoic-create-group" class="uc-dialog" aria-labelledby="uc-create-title">
+      <form id="urvoic-create-group-form">
+        <h2 id="uc-create-title">Create a chat group</h2>
+        <label>Group name <input name="name" maxlength="100" required></label>
+        <label>Who can join? <select name="visibility"><option value="open">Anyone in this society</option><option value="approval">Only approved members</option></select></label>
+        <p role="status" id="urvoic-create-status" class="uc-status"></p>
+        <div class="uc-overview-actions"><button type="button" class="uc-room-action" id="urvoic-create-cancel">Cancel</button><button type="submit" class="uc-primary">Create group</button></div>
+      </form>
+    </dialog>
+  </div>
+
   <div id="individual-chat-view" class="view-section">
-      <div class="chat-view-header">
-          <button class="icon-btn" onclick="showResidentsChatPage()">
-               <i data-lucide="arrow-left"></i>
-          </button>
-          <div class="chat-icon" style="background-color: var(--blue-bg); color: var(--blue);">
-              <i data-lucide="gamepad-2"></i>
-          </div>
-          <h4 id="chatGroupName"></h4>
-      </div>
-      
-      <div class="chat-view-body">
-          <div class="chat-messages-container" id="chat-messages-container">
-              <p style="text-align:center;color:#999;padding:20px;">Loading messages...</p>
-          </div>
-      </div>
-      
-      <div class="chat-view-footer">
-          <input type="text" id="chatInput" aria-label="Message" class="form-input chat-input" placeholder="Type a message...">
-          <button class="btn-send" onclick="sendChatMessage()">
-              <i data-lucide="send"></i>
-          </button>
-      </div>
+    <main class="uc-thread" aria-labelledby="chatGroupName">
+      <header class="uc-thread-head">
+        <button class="uc-back" type="button" aria-label="Back to chats" onclick="showResidentsChatPage()">←</button>
+        <img class="uc-brand" src="/static/urvoic-mark.png" alt="" width="40" height="40">
+        <div><p class="uc-kicker">Society conversation</p><h1 id="chatGroupName">Conversation</h1></div>
+      </header>
+      <p class="uc-retention"><span aria-hidden="true">◷</span> Only messages from the last 7 days are shown.</p>
+      <div class="uc-messages" id="chat-messages-container" role="log" aria-label="Messages" tabindex="0"><p class="uc-empty">Loading conversation…</p></div>
+      <form class="uc-composer" id="urvoic-chat-form">
+        <textarea id="chatInput" aria-label="Chat message" placeholder="Write a message…" rows="1" maxlength="2000" required></textarea>
+        <button class="uc-primary" type="submit" id="sendChatBtn">Send <span aria-hidden="true">↑</span></button>
+        <p id="urvoic-chat-status" class="uc-status" role="status"></p>
+      </form>
+    </main>
   </div>
   
   <div id="my-profile-view" class="view-section">

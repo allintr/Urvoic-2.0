@@ -38,21 +38,18 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 function initChatInput() {
-    const input = document.getElementById('chatInput');
-    if (input) {
-        input.addEventListener('keypress', (e) => {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                sendChatMessage();
-            }
-        });
-    }
+    window.urvoicChat.init();
+    if (typeof io === 'function') window.urvoicChat.attachSocket(io());
 }
 
 function initBackButtonHandling() {
     history.replaceState({view:'admin-dashboard-view'}, '', location.pathname);
     addEventListener('popstate', ({state}) => {
-        if (state?.view && document.getElementById(state.view)) navigateToView(state.view, false);
+        if (state?.view === 'individual-chat-view' && state.chatGroupId) openChat(state.chatTitle, state.chatGroupId, true);
+        else if (state?.view === 'residents-chat-view') {
+            navigateToView(state.view, false);
+            window.urvoicChat.loadRooms();
+        } else if (state?.view && document.getElementById(state.view)) navigateToView(state.view, false);
     });
 }
 async function logoutFromAdmin() {
@@ -63,6 +60,7 @@ async function logoutFromAdmin() {
     } catch { showToast('Could not sign out. Please try again.', 'error'); }
 }
 function navigateToView(viewId, addToHistory = true) {
+    if (viewId !== 'individual-chat-view') window.urvoicChat?.stop();
     const allViews = document.querySelectorAll('.view-section');
     allViews.forEach(view => view.classList.remove('active-view'));
     
@@ -804,7 +802,7 @@ function approveResident(userId) {
     .then(res => res.json())
     .then(data => {
         if (data.success) {
-            showToast('Resident approved!', 'success');
+            showToast(data.message || 'Resident approved!', 'success');
             loadPendingMembers();
             loadApprovedMembers();
         } else {
@@ -843,7 +841,7 @@ function approveGuard(userId) {
     .then(res => res.json())
     .then(data => {
         if (data.success) {
-            showToast('Guard approved!', 'success');
+            showToast(data.message || 'Guard approved!', 'success');
             loadPendingMembers();
             loadApprovedMembers();
         } else {
@@ -882,7 +880,7 @@ function approveJoinRequest(requestId) {
     .then(res => res.json())
     .then(data => {
         if (data.success) {
-            showToast('Join request approved!', 'success');
+            showToast(data.message || 'Join request approved!', 'success');
             loadPendingMembers();
             loadApprovedMembers();
         } else {
@@ -1039,40 +1037,16 @@ function showPaymentsPage() {
     loadPayments();
 }
 
-function showResidentsChatPage() { 
+function showResidentsChatPage() {
     navigateToView('residents-chat-view');
-    loadChatGroups();
+    window.urvoicChat.loadRooms();
 }
-
-function openChat(groupName, groupId) { 
-    navigateToView('individual-chat-view');
-    document.getElementById('chatGroupName').innerText = groupName;
-    document.getElementById('individual-chat-view').dataset.groupId = groupId;
-    if (groupId) loadChatMessages(groupId);
-}
-
-function sendChatMessage() { 
-    const input = document.getElementById('chatInput'); 
-    const messageText = input.value.trim();
-    const groupId = document.getElementById('individual-chat-view').dataset.groupId;
-    
-    if (messageText === "" || !groupId) return; 
-
-    fetch(`/api/chat-groups/${groupId}/send`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: messageText, group_id: groupId })
-    })
-    .then(res => res.json())
-    .then(data => {
-        if (data.success) {
-            input.value = "";
-            loadChatMessages(groupId); 
-        } else {
-            showToast(data.message || 'Failed to send message', 'error');
-        }
-    })
-    .catch(err => showToast('Error sending message', 'error'));
+function openChat(groupName, groupId, restore = false) {
+    const id = Number(groupId);
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+    navigateToView('individual-chat-view', !restore);
+    if (!restore) window.history.replaceState({view:'individual-chat-view', chatGroupId:id, chatTitle:groupName}, '', location.pathname);
+    window.urvoicChat.start(id,groupName);
 }
 
 function showMyProfilePage() { 
@@ -1659,97 +1633,8 @@ async function submitCreateBill() {
     }
 }
 
-function loadChatGroups() {
-    fetch('/api/chat-groups/society')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                displayChatGroups(data.groups || []);
-            }
-        })
-        .catch(err => console.log('Error loading chat groups'));
-}
 
-function displayChatGroups(groups) {
-    const container = document.querySelector('#residents-chat-view .chat-list-container');
-    if (!container) return;
-    
-    const societyGroup = groups.find(g => g.group_type === 'society');
-    
-    let html = '';
-    
-    if (societyGroup) {
-        html += `
-            <div class="chat-list-item" data-name="${escapeHtml(societyGroup.name)}" onclick="openChat(this.dataset.name, ${Number(societyGroup.id)})">
-                <div class="chat-icon" style="background-color: var(--green-bg); color: var(--brand);">
-                    <i data-lucide="users"></i>
-                </div>
-                <div class="chat-info">
-                    <div class="chat-group-name">${escapeHtml(societyGroup.name)}</div>
-                    <div class="chat-last-message">${escapeHtml(societyGroup.last_message || 'Start the conversation!')}</div>
-                </div>
-                <div class="chat-meta">
-                    <div class="chat-time">${societyGroup.last_time ? escapeHtml(getTimeAgo(new Date(societyGroup.last_time))) : ''}</div>
-                </div>
-            </div>
-        `;
-    } else {
-        html = '<p style="text-align:center;color:#999;padding:20px;">No chat groups found.</p>';
-    }
-    
-    container.innerHTML = html;
-    
-    if (!document.getElementById('create-group-btn-container')) {
-        container.insertAdjacentHTML('afterend', `
-            <div id="create-group-btn-container" style="text-align: center; margin-top: 20px;">
-                <button class="btn-primary" onclick="promptCreateChatGroup()" style="max-width: 200px;">
-                    <i data-lucide="plus" style="width: 16px; height: 16px; margin-right: 8px;"></i>Make a Group
-                </button>
-            </div>
-        `);
-    }
-    
-    window.lucide?.createIcons();
-}
 
-function loadChatMessages(groupId) {
-    fetch(`/api/chat-groups/${groupId}/messages`)
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                displayChatMessages(data.messages || []);
-            }
-        })
-        .catch(err => console.log('Error loading chat messages'));
-}
-
-function displayChatMessages(messages) {
-    const container = document.getElementById('chat-messages-container');
-    if (!container) return;
-    
-    if (messages.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No messages yet. Start the conversation!</p>';
-        return;
-    }
-    
-    container.innerHTML = messages.map(m => {
-        const isOwn = m.sender_id === window.currentUserId;
-        const time = new Date(m.created_at);
-        const timeStr = time.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
-        
-        return `
-            <div class="chat-message ${isOwn ? 'sent' : 'received'}">
-                ${!isOwn ? `<div class="message-sender">${escapeHtml(m.sender_name)}</div>` : ''}
-                <div class="message-bubble">
-                    <div class="message-text">${escapeHtml(m.message)}</div>
-                    <span class="message-time">${escapeHtml(timeStr)}</span>
-                </div>
-            </div>
-        `;
-    }).join('');
-    
-    container.scrollTop = container.scrollHeight;
-}
 function publishAnnouncement() {
     const title = document.getElementById('ann-title').value;
     const content = document.getElementById('ann-desc').value;
@@ -1816,26 +1701,7 @@ function displayApprovedBusinesses(businesses) {
     window.lucide?.createIcons();
 }
 
-function promptCreateChatGroup() {
-    const groupName = prompt('Enter chat group name:');
-    if (!groupName || !groupName.trim()) return;
-    
-    fetch('/api/chat-groups/create', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: groupName.trim() })
-    })
-    .then(res => res.json())
-    .then(data => {
-        if (data.success) {
-            showToast('Chat group created!', 'success');
-            loadChatGroups();
-        } else {
-            showToast(data.message || 'Failed to create group', 'error');
-        }
-    })
-    .catch(err => showToast('Error creating group', 'error'));
-}
+
 
 const adminRecordConfig = {
     family:{url:'/api/family-members', key:'family_members', label:item => item.name + ' · ' + item.relationship},

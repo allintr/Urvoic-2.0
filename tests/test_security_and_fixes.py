@@ -1,7 +1,7 @@
 import os
 import base64
 from io import BytesIO
-from datetime import datetime
+from datetime import datetime, timedelta
 from PIL import Image
 from sqlalchemy.exc import IntegrityError
 from botocore.exceptions import EndpointConnectionError
@@ -34,6 +34,7 @@ from app import (
     VisitorLog,
     ChatGroup,
     ChatMessage,
+    purge_expired_chat_messages,
     Payment,
     ActivityLog,
 )
@@ -332,13 +333,9 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
 
 
     def test_socketio_auth_and_chat_send_message(self):
-        # Unauthenticated socket client cannot join or send messages
+        # The transport rejects unauthenticated Socket.IO connections.
         anon_sock = socketio.test_client(app)
-        anon_sock.emit("join_chat_group", {"group_id": self.ids["group_a"]})
-        anon_sock.emit("send_message", {"group_id": self.ids["group_a"], "message": "hacked"})
-        with app.app_context():
-            self.assertEqual(ChatMessage.query.count(), 0)
-        anon_sock.disconnect()
+        self.assertFalse(anon_sock.is_connected())
 
         # Cross-society user cannot send to Alpha Society chat group
         client_b = app.test_client()
@@ -362,6 +359,69 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
             self.assertEqual(msgs[0].message, "Hello neighbors!")
         sock_a.disconnect()
 
+
+    def test_chat_7_day_expiry_in_history_preview_and_storage(self):
+        g, u = self.ids['group_a'], self.ids['res_a']
+        with app.app_context():
+            now = datetime.utcnow()
+            for content, sent in [('expired', now-timedelta(days=7, minutes=1)),
+                                  ('boundary-active', now-timedelta(days=7, minutes=-1)),
+                                  ('recent', now)]:
+                db.session.add(ChatMessage(message=content, group_id=g, sender_id=u,
+                                          sender_name='Resident A', created_at=sent))
+            db.session.commit()
+        resident = app.test_client()
+        self.login_as(resident, 'res_a@test.com')
+        for url in (f'/api/chat-groups/{g}/messages', f'/api/chat/messages?group_id={g}'):
+            data = resident.get(url).get_json()
+            self.assertEqual(data['retention_days'], 7)
+            self.assertEqual([m['message'] for m in data['messages']], ['boundary-active', 'recent'])
+        self.assertEqual(resident.get('/api/chat-groups/society').get_json()['groups'][0]['last_message'], 'recent')
+        with app.app_context():
+            self.assertEqual(purge_expired_chat_messages(1), 1)
+            self.assertEqual(purge_expired_chat_messages(1), 0)
+            self.assertEqual(ChatMessage.query.count(), 2)
+
+    def test_chat_group_approval_and_live_delivery_are_scoped_and_idempotent(self):
+        admin, resident, outsider = (app.test_client() for _ in range(3))
+        self.login_as(admin, 'admin_a@test.com')
+        self.login_as(resident, 'res_a@test.com')
+        self.login_as(outsider, 'res_b@test.com')
+        created = admin.post('/api/chat-groups/create', json={'name':'Committee','visibility':'approval'})
+        self.assertEqual(created.status_code, 200)
+        gid = created.get_json()['group_id']
+        base = f'/api/chat-groups/{gid}'
+        sock = socketio.test_client(app, flask_test_client=resident)
+        admin_sock = socketio.test_client(app, flask_test_client=admin)
+        self.assertFalse(sock.emit('join_chat_group', {'group_id':gid}, callback=True)['success'])
+        self.assertEqual(resident.get(base+'/messages').status_code, 404)
+        self.assertEqual(outsider.post(base+'/join-request').status_code, 404)
+        for _ in range(2):
+            self.assertEqual(resident.post(base+'/join-request').get_json()['access_state'], 'pending')
+        notices = admin.get('/api/notifications').get_json()['notifications']
+        self.assertEqual(sum(n['title']=='Chat access request' for n in notices), 1)
+        self.assertIsNone(next(g for g in resident.get('/api/chat-groups/society').get_json()['groups']
+                              if g['id']==gid)['last_message'])
+        self.assertEqual(len(admin.get('/api/chat-groups/join-requests').get_json()['requests']), 1)
+        url = base + f"/join-requests/{self.ids['res_a']}/approve"
+        self.assertEqual(resident.post(url).status_code, 403)
+        for _ in range(2):
+            self.assertEqual(admin.post(url).status_code, 200)
+        notices = resident.get('/api/notifications').get_json()['notifications']
+        self.assertEqual(sum(n['title']=='Chat access approved' for n in notices), 1)
+        self.assertTrue(sock.emit('join_chat_group', {'group_id':gid}, callback=True)['success'])
+        self.assertTrue(admin_sock.emit('join_chat_group', {'group_id':gid}, callback=True)['success'])
+        admin_sock.get_received()
+        sent = resident.post(base+'/send', json={'message':'Authorized live update'})
+        self.assertEqual(sent.status_code, 200)
+        notices = admin_sock.get_received()
+        self.assertEqual([e['args'][0]['id'] for e in notices if e['name']=='new_message'], [sent.get_json()['message_id']])
+        self.assertEqual(resident.post(base+'/send', json={'message':' '*5}).status_code, 400)
+        self.assertEqual(sock.emit('send_message', {'group_id':gid,'message':'a'*2001}, callback=True)['success'],False)
+        self.assertEqual(admin.get(base+'/messages').get_json()['messages'][0]['message'], 'Authorized live update')
+        self.assertEqual(outsider.get(base+'/messages').status_code,404)
+        sock.disconnect()
+        admin_sock.disconnect()
 
     def test_login_validation_and_api_session_format(self):
         client = app.test_client()
@@ -396,6 +456,95 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
                                  for value in response.headers.getlist('Set-Cookie')))
         self.assertEqual(client.post('/api/logout').status_code, 200)
         self.assertEqual(client.get('/api/current-user').status_code, 401)
+
+    def test_society_applicant_admin_notice_and_first_login_notification(self):
+        with app.app_context():
+            other_admin = User(email='beta-admin@example.test', full_name='Beta Admin', phone='9000000011',
+                               user_type='resident', role='admin', society_name='Beta Society', is_approved=True)
+            other_admin.set_password('pass123')
+            db.session.add(other_admin)
+            db.session.commit()
+        admin = app.test_client()
+        self.login_as(admin, 'admin_a@test.com')
+        other = app.test_client()
+        self.login_as(other, 'beta-admin@example.test')
+        for role in ('resident', 'guard'):
+            with self.subTest(role=role):
+                applicant = app.test_client()
+                email = role + '-application@example.test'
+                payload = {'email': email, 'password': 'local-password', 'full_name': 'Test New ' + role,
+                           'phone': '9000000010', 'user_type': 'resident', 'role': role,
+                           'society_name': 'Alpha Society', 'flat_number': 'A-105'}
+                self.assertEqual(applicant.post('/api/signup', json=payload).status_code, 200)
+                notice = admin.get('/api/notifications').get_json()['notifications'][0]
+                self.assertEqual(notice['type'], 'society_application')
+                self.assertIn(payload['full_name'], notice['message'])
+                self.assertEqual(other.get('/api/notifications').get_json()['notifications'], [])
+                auth = {'email': email, 'password': payload['password']}
+                self.assertEqual(applicant.post('/api/login', json=auth).status_code, 403)
+                requests = admin.get('/api/admin/approval-requests').get_json()['requests']
+                target = next(req for req in requests if req['requester_email'] == email)
+                with patch.dict(os.environ, {'APPROVAL_EMAIL_ENABLED': 'false'}), patch('app.smtplib.SMTP') as smtp:
+                    response = admin.post('/api/admin/approve-join-request', json={'request_id': target['id']})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.get_json()['email_status'], 'disabled')
+                    self.assertIn('Ask the applicant to sign in', response.get_json()['message'])
+                    smtp.assert_not_called()
+                self.assertEqual(admin.post('/api/admin/approve-join-request', json={'request_id': target['id']}).status_code, 404)
+                login = applicant.post('/api/login', json=auth)
+                self.assertEqual(login.get_json()['redirect_url'], '/dashboard/' + role)
+                self.assertIn('data-resume-dashboard="/dashboard/' + role + '"', applicant.get('/').get_data(as_text=True))
+                notices = applicant.get('/api/notifications').get_json()['notifications']
+                self.assertEqual([item['type'] for item in notices], ['society_application_approved'])
+                self.assertFalse(notices[0]['is_read'])
+
+    def test_google_society_join_queues_same_admin_notice(self):
+        applicant = app.test_client()
+        with applicant.session_transaction() as session:
+            session['google_onboarding'] = {'subject': 'google-local-test', 'email': 'google-qa@example.test', 'name': 'Google QA'}
+            session['google_join_csrf'] = 'local-test-csrf'
+        response = applicant.post('/google_login/onboarding', data={
+            'csrf': 'local-test-csrf', 'society': 'Alpha Society', 'flat': 'A-108', 'phone': '9000000012'
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('pending_approval=1', response.location)
+        admin = app.test_client()
+        self.login_as(admin, 'admin_a@test.com')
+        request = admin.get('/api/admin/approval-requests').get_json()['requests'][0]
+        self.assertEqual(request['requester_email'], 'google-qa@example.test')
+        notices = admin.get('/api/notifications').get_json()['notifications']
+        self.assertEqual([item['type'] for item in notices], ['society_application'])
+        self.assertIn('Google QA', notices[0]['message'])
+
+    def test_approval_smtp_is_opt_in_and_cannot_rollback_approval(self):
+        admin = app.test_client()
+        self.login_as(admin, 'admin_a@test.com')
+        for smtp_fails in (False, True):
+            with self.subTest(smtp_fails=smtp_fails):
+                applicant = app.test_client()
+                email = f'approval-smtp-{int(smtp_fails)}@example.test'
+                signup = applicant.post('/api/signup', json={
+                    'email': email, 'password': 'local-password', 'full_name': 'Email QA',
+                    'phone': '9000000012', 'user_type': 'resident', 'role': 'resident',
+                    'society_name': 'Alpha Society', 'flat_number': 'A-109',
+                })
+                self.assertEqual(signup.status_code, 200)
+                requests = admin.get('/api/admin/approval-requests').get_json()['requests']
+                pending = next(req for req in requests if req['requester_email'] == email)
+                config = {'APPROVAL_EMAIL_ENABLED': 'true', 'SMTP_HOST': 'smtp.example.test',
+                          'SMTP_USER': 'bot@example.test', 'SMTP_PASSWORD': 'mock-only', 'SMTP_PORT': '587'}
+                with patch.dict(os.environ, config), patch('app.smtplib.SMTP') as smtp:
+                    if smtp_fails:
+                        smtp.side_effect = OSError('synthetic SMTP unavailable')
+                    result = admin.post('/api/admin/residents/approve', json={'user_id': pending['requester_id']})
+                    self.assertEqual(result.status_code, 200)
+                    self.assertEqual(result.get_json()['email_status'], 'failed' if smtp_fails else 'sent')
+                    if not smtp_fails:
+                        message = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
+                        self.assertEqual(message['To'], email)
+                        self.assertIn('Alpha Society', message.get_content())
+                self.assertEqual(applicant.post('/api/login', json={'email': email, 'password': 'local-password'}).status_code, 200)
+                self.assertEqual(applicant.get('/api/notifications').get_json()['notifications'][0]['type'], 'society_application_approved')
 
     def test_new_resident_and_guard_are_explicitly_pending(self):
         for role, flat in (('resident', 'A-106'), ('guard', '')):

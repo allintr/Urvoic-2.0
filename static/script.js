@@ -118,14 +118,6 @@ function navigateToHome() {
   window.scrollTo(0, 0);
 }
 
-window.addEventListener('beforeunload', (e) => {
-  const currentPath = window.location.pathname;
-  if (currentPath === '/' || currentPath.includes('login') || currentPath.includes('signup')) {
-    e.preventDefault();
-    e.returnValue = 'Want to leave this page?';
-  }
-});
-
 function navigateToInfo(pageKey) {
   closeAllPanels();
   hideAllViews();
@@ -789,6 +781,11 @@ function showInfoViewInternal() {
 
 const originalNavigateToLogin = navigateToLogin;
 navigateToLogin = function(mode, type) {
+    const resume = document.body.dataset.resumeDashboard;
+    if (mode === 'signin' && resume) {
+        window.location.assign(resume);
+        return;
+    }
     closeAllPanels();
     hideAllViews();
     loginView.classList.add('active-view');

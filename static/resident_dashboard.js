@@ -32,7 +32,11 @@ function initBackButtonHandling() {
                 showLogoutConfirmation();
                 window.history.pushState({ view: 'resident-dashboard-view' }, '', window.location.pathname);
             } else {
-                navigateToView(event.state.view, false);
+                if (event.state.view === 'individual-chat-view' && event.state.chatGroupId) openChat(event.state.chatTitle, event.state.chatGroupId, true);
+                else {
+                    navigateToView(event.state.view, false);
+                    if (event.state.view === 'residents-chat-view') window.urvoicChat.loadRooms();
+                }
             }
         } else {
             showLogoutConfirmation();
@@ -53,12 +57,7 @@ function showLogoutConfirmation() {
 }
 
 function navigateToView(viewId, addToHistory = true) {
-    if (viewId !== 'individual-chat-view' && currentChatGroupId) {
-        clearInterval(chatRefreshInterval);
-        chatRefreshInterval = null;
-        residentSocket?.emit('leave_chat_group', {group_id: currentChatGroupId});
-        currentChatGroupId = null;
-    }
+    if (viewId !== 'individual-chat-view') window.urvoicChat?.stop();
     const allViews = document.querySelectorAll('.view-section');
     allViews.forEach(view => view.classList.remove('active-view'));
     
@@ -438,7 +437,7 @@ function showAnnouncementPage() {
 
 function showResidentsChatPage() {
     navigateToView('residents-chat-view');
-    loadResidentChatGroups();
+    window.urvoicChat.loadRooms();
 }
 
 function showServiceProvidersPage() {
@@ -772,145 +771,14 @@ function requestService(businessId, businessName) {
     showToast(`Requesting service from ${businessName}...`, 'success');
 }
 
-function loadResidentChatGroups() {
-    fetch('/api/chat-groups/society')
-        .then(res => res.json())
-        .then(data => {
-            if (!data.success) throw new Error(data.message);
-            displayResidentChatGroups(data.groups || []);
-        })
-         .catch(error => {
-            document.getElementById('chat-groups-list').textContent = error.message || 'Chat groups could not load. Reopen chat to try again.';
-        });
+function openChat(groupName, groupId, restore = false) {
+    const id = Number(groupId);
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+    navigateToView('individual-chat-view', !restore);
+    if (!restore) window.history.replaceState({view:'individual-chat-view', chatGroupId:id, chatTitle:groupName}, '', location.pathname);
+    window.urvoicChat.start(id,groupName);
 }
-
-function displayResidentChatGroups(groups) {
-    const container = document.getElementById('chat-groups-list');
-    if (!container) return;
-    
-    if (groups.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No chat groups yet</p>';
-        return;
-    }
-    
-    container.innerHTML = groups.map(g => `
-        <button type="button" class="chat-list-item" data-name="${escapeHtml(g.name)}" onclick="openChat(this.dataset.name, ${Number(g.id)})">
-            <div class="chat-icon" style="background-color: ${g.group_type === 'society' ? 'var(--green-bg)' : 'var(--blue-bg)'}; color: ${g.group_type === 'society' ? 'var(--brand)' : 'var(--blue)'};">
-                <i data-lucide="${g.group_type === 'society' ? 'users' : 'message-circle'}"></i>
-            </div>
-            <div class="chat-info">
-                <div class="chat-group-name">${escapeHtml(g.name)}</div>
-                <div class="chat-last-message">${escapeHtml(g.last_message || 'Start the conversation!')}</div>
-            </div>
-            <div class="chat-meta">
-                <div class="chat-time">${g.last_time ? escapeHtml(getTimeAgo(new Date(g.last_time))) : ''}</div>
-            </div>
-        </button>
-    `).join('');
-    window.lucide?.createIcons();
-}
-
-let currentChatGroupId = null;
-let residentSocket = null;
-let chatRefreshInterval = null;
-
-function openChat(groupName, groupId) {
-    if (currentChatGroupId && currentChatGroupId !== groupId) residentSocket?.emit('leave_chat_group', {group_id: currentChatGroupId});
-    currentChatGroupId = groupId;
-    document.getElementById('chat-messages-container').textContent = 'Loading messages…';
-    navigateToView('individual-chat-view');
-    document.getElementById('chatGroupName').innerText = groupName;
-    loadChatMessages(groupId);
-    residentSocket?.emit('join_chat_group', {group_id: groupId});
-    
-    if (chatRefreshInterval) clearInterval(chatRefreshInterval);
-    chatRefreshInterval = setInterval(() => loadChatMessages(groupId), 5000);
-}
-
-function loadChatMessages(groupId) {
-    fetch(`/api/chat-groups/${groupId}/messages`)
-        .then(res => res.json())
-        .then(data => {
-            if (data.success && currentChatGroupId === groupId) displayChatMessages(data.messages || []);
-        })
-        .catch(err => console.log('Error loading messages'));
-}
-
-function displayChatMessages(messages) {
-    const container = document.getElementById('chat-messages-container');
-    if (!container) return;
-    
-    if (messages.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;padding:30px;">No messages yet. Start the conversation!</p>';
-        return;
-    }
-    
-    const shouldScroll = container.scrollHeight - container.scrollTop - container.clientHeight < 80;
-    container.innerHTML = messages.map(m => {
-        const isOwn = m.is_mine ?? (m.sender_id === window.currentUserId);
-        const time = new Date(m.created_at);
-        const timeStr = time.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
-        
-        return `
-            <div class="chat-message ${isOwn ? 'sent' : 'received'}">
-                ${!isOwn ? `<div class="message-sender"><img class="chat-person-avatar" src="${escapeHtml(m.avatar_url || "/static/urvoic-mark.png")}" alt="" onerror="this.onerror=null;this.src='/static/urvoic-mark.png'">${escapeHtml(m.sender_name)}</div>` : ''}
-                <div class="message-bubble">
-                    <div class="message-text">${escapeHtml(m.message)}</div>
-                    <span class="message-time">${escapeHtml(timeStr)}</span>
-                </div>
-            </div>
-        `;
-    }).join('');
-    
-    if (shouldScroll) container.scrollTop = container.scrollHeight;
-}
-
-function sendChatMessage() {
-    const input = document.getElementById('chatInput');
-    if (!input || input.dataset.sending || !currentChatGroupId) return;
-    
-    const content = input.value.trim();
-    if (!content) return;
-    input.dataset.sending = 'true';
-    const groupId = currentChatGroupId;
-    
-    fetch(`/api/chat-groups/${groupId}/send`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: content })
-    })
-    .then(res => res.json())
-    .then(data => {
-        if (data.success) {
-            if (input.value.trim() === content) input.value = '';
-            if (currentChatGroupId === groupId) loadChatMessages(groupId);
-        } else {
-            showToast(data.message || 'Failed to send message', 'error');
-        }
-    })
-    .catch(() => showToast('Error sending message', 'error'))
-    .finally(() => { delete input.dataset.sending; });
-}
-
-function initChatInput() {
-    const input = document.getElementById('chatInput');
-    const sendBtn = document.getElementById('sendChatBtn');
-    
-    if (input) {
-        input.addEventListener('keypress', (e) => {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                sendChatMessage();
-            }
-        });
-    }
-    
-    if (sendBtn) {
-        sendBtn.addEventListener('click', sendChatMessage);
-    }
-}
-
-function closeChatView() { showResidentsChatPage(); }
+function initChatInput() { window.urvoicChat.init(); }
 
 function showMyProfilePage() {
     navigateToView('my-profile-view');
@@ -1370,11 +1238,9 @@ let currentVisitorId = null;
 function initSocketIO() {
     if (typeof io !== 'undefined') {
         const socket = io();
-    residentSocket = socket;
+
     socket.on('gate_status_changed', () => window.dispatchEvent(new Event('urvoic:notifications')));
-    socket.on('new_message', data => {
-        if (currentChatGroupId && (!data.group_id || data.group_id === currentChatGroupId)) loadChatMessages(currentChatGroupId);
-    });
+    window.urvoicChat.attachSocket(socket);
         
         socket.on('connect', function() {
             console.log('Socket.IO connected');

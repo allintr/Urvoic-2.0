@@ -23,3 +23,9 @@ Run `flask --app app create-super-admin admin@example.com` from an operator envi
 Super Admin can issue a platform bill to an active society admin and record receipts collected by bank transfer, UPI or cash. To enable online payment of platform bills, set `RAZORPAY_PLATFORM_ENABLED=true` with the merchant keys and signed webhook configured. Enable only with the merchant account authorized to receive Urvoic platform charges. The `RAZORPAY_SOCIETIES` allowlist continues to control resident checkout.
 
 Business memberships already granted are visible and can be revoked in the Super Admin dashboard.
+
+## Chat message retention
+
+The authenticated chat API shows only messages sent within the last seven days. This includes conversation history, last-message previews, and user photos tied to a message. PostgreSQL migration 006 adds an indexed, bounded purge and a private-by-default group access table. It schedules the purge every 15 minutes if the project's existing Supabase Cron is usable by the database role. The app also runs a bounded fallback sweep on chat activity; its database advisory lock avoids overlapping jobs. On a sleeping free web service without a database schedule, physical removal resumes on the next chat access. No configuration enables public access to messages. Managed backup copies follow the database provider's backup retention.
+
+After the owner approves enabling destruction of already-expired rows, verify the scheduled job on the **actual Urvoic database** (do not run it on another project). If Supabase Cron is not enabled, ask the project operator to enable it and schedule `SELECT public.urvoic_purge_chat_messages(5000)` every 15 minutes. Do not expose the purge through a client API. The operator can run one bounded sweep through `flask --app app purge-expired-chat-messages`.

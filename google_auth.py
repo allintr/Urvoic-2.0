@@ -39,7 +39,7 @@ def login():
 
 @google_auth.route('/google_login/callback')
 def callback():
-    from app import GoogleIdentity, User, db
+    from app import GoogleIdentity, User, dashboard_path, db
 
     state = session.pop('google_auth_state', '')
     incoming = request.args.get('state', '')
@@ -85,13 +85,12 @@ def callback():
         return redirect('/?pending_approval=1')
     login_user(user, remember=True)
     session.permanent = True
-    role = user.role if user.role in ('admin', 'guard', 'business') else 'resident'
-    return redirect(f'/dashboard/{role}')
+    return redirect(dashboard_path(user) or url_for('index'))
 
 
 @google_auth.route('/google_login/onboarding', methods=['GET', 'POST'])
 def onboarding():
-    from app import ApprovalRequest, GoogleIdentity, User, db, find_society
+    from app import ApprovalRequest, GoogleIdentity, User, db, emit_notification, find_society, queue_society_application_notifications
 
     profile = session.get('google_onboarding')
     if not profile:
@@ -121,12 +120,16 @@ def onboarding():
                 db.session.flush()
                 if not identity:
                     db.session.add(GoogleIdentity(subject=profile['subject'], user_id=user.id))
-                db.session.add(ApprovalRequest(requester_id=user.id, requester_name=user.full_name,
-                    requester_email=user.email, user_type='resident', society_name=society.name))
+                approval = ApprovalRequest(requester_id=user.id, requester_name=user.full_name,
+                    requester_email=user.email, user_type='resident', society_name=society.name)
+                db.session.add(approval)
+                admin_ids = queue_society_application_notifications(approval, society.id)
                 db.session.commit()
             except IntegrityError:
                 db.session.rollback()
                 return 'Account already exists. Sign in again to continue.', 409
+            for admin_id in admin_ids:
+                emit_notification(admin_id, {'type': 'society_application'})
             session.pop('google_onboarding', None)
             return redirect('/?pending_approval=1')
         error = 'Enter a registered society name, your flat number and phone number.'

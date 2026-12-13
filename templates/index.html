@@ -13,12 +13,12 @@
     <link rel="manifest" href="/static/manifest.json">
     <title>Urvoic - Community Platform</title>
     <link rel="stylesheet" href="/static/style.css">
-    <link rel="stylesheet" href="/static/dashboard-interactions.css">
-    <script src="/static/dashboard-interactions.js" defer></script>
+    <link rel="stylesheet" href="/static/dashboard-interactions.css?v=chat-1">
+    <script src="/static/dashboard-interactions.js?v=chat-1" defer></script>
     <link rel="stylesheet" href="/static/workspace.css">
 </head>
 
-<body class="public-site">
+<body class="public-site"{% if resume_url %} data-resume-dashboard="{{ resume_url }}"{% endif %}>
 
     <div id="toastContainer" class="toast-container"></div>
 
@@ -78,7 +78,7 @@
                     <button type="button" onclick="navigateToLogin('signup', 'business')">For businesses</button>
                 </nav>
                 <div class="header-actions">
-                    <button type="button" class="public-signin" onclick="navigateToLogin('signin', 'resident')">Sign in</button>
+                    <button type="button" class="public-signin" onclick="navigateToLogin('signin', 'resident')">{{ 'Open dashboard' if resume_url else 'Sign in' }}</button>
                     <button class="icon-btn" aria-label="search" onclick="focusSearch()">
                         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="white" stroke-width="2"
                             stroke-linecap="round" stroke-linejoin="round">
@@ -464,9 +464,9 @@
                     <div class="form-container">
                         <form id="residentSignInForm" class="login-form active"
                             onsubmit="handleLogin(event)">
-                            <div class="form-group"><label>Email or Username</label><input type="text" name="email" autocomplete="username"
+                            <div class="form-group"><label for="residentLoginEmail">Email or username</label><input id="residentLoginEmail" type="text" name="email" autocomplete="username"
                                     class="form-input" placeholder="Enter your email or username" required></div>
-                            <div class="form-group"><label>Password</label><input type="password" class="form-input"
+                            <div class="form-group"><label for="residentLoginPassword">Password</label><input id="residentLoginPassword" name="password" type="password" autocomplete="current-password" class="form-input"
                                     placeholder="••••••••" required></div>
                             <a onclick="showForgotPasswordModal()" class="forgot-pass-link">Forgot password?</a>
                             <button type="submit" class="form-submit-btn">Sign In</button>
@@ -508,9 +508,9 @@
 
                         <form id="businessSignInForm" class="login-form"
                             onsubmit="handleLogin(event)">
-                            <div class="form-group"><label>Email or Username</label><input type="text" name="email" autocomplete="username"
+                            <div class="form-group"><label for="businessLoginEmail">Email or username</label><input id="businessLoginEmail" type="text" name="email" autocomplete="username"
                                     class="form-input" placeholder="Enter your email or username" required></div>
-                            <div class="form-group"><label>Password</label><input type="password" class="form-input"
+                            <div class="form-group"><label for="businessLoginPassword">Password</label><input id="businessLoginPassword" name="password" type="password" autocomplete="current-password" class="form-input"
                                     placeholder="••••••••" required></div>
                             <a onclick="showForgotPasswordModal()" class="forgot-pass-link">Forgot password?</a>
                             <button type="submit" class="form-submit-btn">Sign In</button>
@@ -605,7 +605,7 @@
         </div>
     </div>
 
-    <script src="{{ url_for('static', filename='script.js', v='society-registration-1') }}"></script>
+    <script src="{{ url_for('static', filename='script.js', v='sign-in-resume-1') }}"></script>
     <script>
         let demoOpener;
         function showDemoPopup() {

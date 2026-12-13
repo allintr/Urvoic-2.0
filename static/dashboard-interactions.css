@@ -23,6 +23,8 @@
 #chat-messages-container .sent .message-bubble { background: #d4f2dd; color: #18352c; }
 #chat-messages-container .received .message-bubble { background: #fff; }
 .content-photo { display: block; width: min(100%, 400px); max-height: 280px; object-fit: contain; border-radius: 10px; margin: 12px 0; }
+.site-header [data-notifications-unread] { position: relative; }
+.site-header [data-notifications-unread]::after { content: ''; position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border: 1px solid #fff; border-radius: 50%; background: #c2413b; }
 .notification-list .notification-item { padding: 12px 0; border-bottom: 1px solid #e5ebe8; }
 .notification-list button { margin-top: 6px; cursor: pointer; }
 .notification-list time { display: block; font-size: .8rem; color: #526960; }
@@ -83,3 +85,5 @@
     .urvoic-dashboard .page-card { padding: 15px; }
     .urvoic-dashboard .dashboard-card { min-width: 0; }
 }
+
+.notification-open-btn { margin-inline-end: .45rem; }

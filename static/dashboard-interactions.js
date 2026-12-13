@@ -154,11 +154,38 @@
         const panel = document.getElementById('notificationPanel');
         const list = panel?.querySelector('.notification-list[id]');
         if (!list) return;
-        async function load() {
+        const trigger = document.querySelector('.site-header #header-notify-btn, .site-header [aria-label="Notifications"]');
+        let loading = null;
+        let unread = 0;
+        const seenInDocument = new Set();
+        function setUnread(value) {
+            unread = Math.max(0, Number(value) || 0);
+            if (!trigger) return;
+            trigger.toggleAttribute('data-notifications-unread', unread > 0);
+            trigger.setAttribute('aria-label', unread ? `Notifications (${unread} unread)` : 'Notifications');
+        }
+        function showFirstApproval(notifications) {
+            const approval = notifications.find(item => item.type === 'society_application_approved' && !item.is_read);
+            if (!approval) return;
+            const key = 'urvoic-shown-approval:' + approval.id;
+            if (seenInDocument.has(key)) return;
+            try { if (sessionStorage.getItem(key)) return; sessionStorage.setItem(key, '1'); } catch {}
+            seenInDocument.add(key);
+            window.urvoicToast(approval.message, 'success');
+        }
+        async function refresh(renderPanel = false) {
             try {
-                const response = await fetch('/api/notifications');
-                if (!response.ok) throw new Error();
-                const result = await response.json();
+                if (!loading) {
+                    loading = (async () => {
+                        const response = await fetch('/api/notifications');
+                        if (!response.ok) throw new Error();
+                        return response.json();
+                    })().finally(() => { loading = null; });
+                }
+                const result = await loading;
+                setUnread(result.unread_count);
+                showFirstApproval(result.notifications);
+                if (!renderPanel) return;
                 const elements = result.notifications.map(item => {
                     const li = document.createElement('li');
                     li.className = 'notification-item';
@@ -169,6 +196,27 @@
                     const time = document.createElement('time');
                     time.textContent = window.urvoicTimestamp(item.created_at);
                     li.append(title, detail, time);
+                    const chatAlert = ['chat_join_request', 'chat_join_approved'].includes(item.type);
+                    const accountRequest = item.type === 'society_application';
+                    const open = chatAlert && typeof window.showResidentsChatPage === 'function'
+                        ? window.showResidentsChatPage
+                        : accountRequest && typeof window.showManageMembersPage === 'function'
+                            ? () => window.showManageMembersPage(/security guard/i.test(item.message) ? 'guards' : 'residents')
+                            : null;
+                    if (open) {
+                        const linkButton = document.createElement('button');
+                        linkButton.type = 'button';
+                        linkButton.className = 'btn-secondary notification-open-btn';
+                        linkButton.textContent = chatAlert ? 'Open chat groups' : 'Review in Members';
+                        linkButton.addEventListener('click', () => {
+                            panel.classList.remove('active');
+                            document.getElementById('notificationOverlay')?.classList.remove('active');
+                            open();
+                            const current = document.querySelector('.view-section.active-view h1');
+                            if (current) { current.tabIndex = -1; current.focus(); }
+                        });
+                        li.append(linkButton);
+                    }
                     if (!item.is_read) {
                         const button = document.createElement('button');
                         button.type = 'button';
@@ -180,6 +228,7 @@
                                 const reply = await fetch('/api/notifications/' + item.id + '/read', {method: 'POST'});
                                 if (!reply.ok) throw new Error();
                                 button.remove();
+                                setUnread(unread - 1);
                             } catch {
                                 button.disabled = false;
                                 window.urvoicToast('Could not update the notification.', 'error');
@@ -196,11 +245,17 @@
                 }
                 list.replaceChildren(...elements);
             } catch {
-                list.textContent = 'Notifications could not load. Reopen to try again.';
+                if (renderPanel) list.textContent = 'Notifications could not load. Reopen to try again.';
             }
         }
-        window.addEventListener('urvoic:notifications', () => { if (panel.classList.contains('active')) load(); });
-        new MutationObserver(() => { if (panel.classList.contains('active')) load(); })
+        const refreshVisible = () => refresh(panel.classList.contains('active'));
+        refreshVisible();
+        window.addEventListener('focus', refreshVisible);
+        window.addEventListener('urvoic:notifications', refreshVisible);
+        if (document.body.classList.contains('workspace--admin')) {
+            window.setInterval(() => { if (!document.hidden) refreshVisible(); }, 30000);
+        }
+        new MutationObserver(() => { if (panel.classList.contains('active')) refresh(true); })
             .observe(panel, {attributes: true, attributeFilter: ['class']});
     }
 

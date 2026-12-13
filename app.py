@@ -7,6 +7,8 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.middleware.proxy_fix import ProxyFix
 import os
 import secrets
+from threading import Lock
+from time import monotonic
 import hashlib
 import hmac
 import requests
@@ -16,7 +18,7 @@ import re
 import click
 from datetime import timezone
 from sqlalchemy import func, inspect, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 import smtplib
 from email.message import EmailMessage
 from urllib.parse import quote_plus
@@ -463,6 +465,14 @@ class ChatMessage(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class ChatGroupAccess(db.Model):
+    group_id = db.Column(db.Integer, db.ForeignKey('chat_group.id', ondelete='CASCADE'), primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='CASCADE'), primary_key=True)
+    status = db.Column(db.String(16), nullable=False, default='pending')
+    requested_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    decided_at = db.Column(db.DateTime)
+
+
 class ActivityLog(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     action = db.Column(db.String(200), nullable=False)
@@ -727,9 +737,22 @@ from google_auth import google_auth
 app.register_blueprint(google_auth)
 
 
+def dashboard_path(user):
+    if not user.is_approved:
+        return None
+    if user.role == 'super_admin':
+        return url_for('super_admin_dashboard')
+    if user.user_type == 'business':
+        return url_for('business_dashboard')
+    if user.role in ('admin', 'guard', 'resident'):
+        return url_for(f'{user.role}_dashboard')
+    return None
+
+
 @app.route('/')
 def index():
-    return render_template('index.html')
+    resume_url = dashboard_path(current_user) if current_user.is_authenticated else None
+    return render_template('index.html', resume_url=resume_url)
 
 
 @app.route('/api/signup', methods=['POST'])
@@ -804,9 +827,12 @@ def signup():
             society_name=clean_society or ''
         )
         db.session.add(approval_request)
+        admin_ids = queue_society_application_notifications(approval_request, society.id)
         db.session.commit()
+        for admin_id in admin_ids:
+            emit_notification(admin_id, {'type': 'society_application'})
         return jsonify({'success': True, 'requires_approval': True,
-                        'message': 'Request submitted! Your society admin will review it.'})
+                        'message': 'Request submitted. Your society admin will review it. You can sign in again after approval.'})
 
     db.session.commit()
     session.permanent = True
@@ -837,7 +863,7 @@ def login():
     if not user.is_approved:
         return jsonify({
             'success': False,
-            'message': 'Your account is pending admin approval',
+            'message': 'Your account is pending society admin approval. You can sign in again after approval.',
             'is_approved': False
         }), 403
 
@@ -847,7 +873,7 @@ def login():
     return jsonify({
         'success': True,
         'message': 'Login successful!',
-        'redirect_url': url_for('super_admin_dashboard') if user.role == 'super_admin' else None,
+        'redirect_url': dashboard_path(user),
         'user': {
             'id': user.id,
             'name': user.full_name,
@@ -1720,135 +1746,6 @@ def comment_on_review(review_id):
     })
 
 
-@app.route('/api/chat/groups', methods=['POST'])
-@login_required
-def create_chat_group():
-    data = request.get_json()
-    
-    group = ChatGroup(
-        name=data['name'],
-        group_type='custom',
-        society_name=current_user.society_name,
-        created_by_id=current_user.id
-    )
-    
-    db.session.add(group)
-    db.session.commit()
-    
-    log_activity('Created Chat Group', f"{current_user.full_name} created group '{data['name']}'", current_user)
-    
-    return jsonify({
-        'success': True,
-        'message': 'Group created successfully',
-        'group_id': group.id
-    })
-
-
-@app.route('/api/chat/groups', methods=['GET'])
-@login_required
-def get_chat_groups():
-    society_group = ChatGroup.query.filter_by(
-        society_name=current_user.society_name,
-        group_type='society'
-    ).first()
-    
-    if not society_group:
-        society_group = ChatGroup(
-            name=f"{current_user.society_name} - Entire Society",
-            group_type='society',
-            society_name=current_user.society_name
-        )
-        db.session.add(society_group)
-        db.session.commit()
-    
-    groups = ChatGroup.query.filter_by(society_name=current_user.society_name).all()
-    
-    return jsonify({
-        'success': True,
-        'groups': [{
-            'id': group.id,
-            'name': group.name,
-            'group_type': group.group_type,
-            'created_at': api_timestamp(group.created_at) if group.created_at else None
-        } for group in groups]
-    })
-
-
-@app.route('/api/chat/messages', methods=['POST'])
-@login_required
-def send_message():
-    data = request.get_json()
-    
-    group = ChatGroup.query.get(data['group_id'])
-    if not group:
-        return jsonify({
-            'success': False,
-            'message': 'Group not found'
-        }), 404
-    
-    if group.society_name != current_user.society_name:
-        return jsonify({
-            'success': False,
-            'message': 'Unauthorized'
-        }), 403
-    
-    message = ChatMessage(
-        message=data['message'],
-        group_id=data['group_id'],
-        sender_id=current_user.id,
-        sender_name=current_user.full_name
-    )
-    
-    db.session.add(message)
-    db.session.commit()
-    
-    return jsonify({
-        'success': True,
-        'message_id': message.id
-    })
-
-
-@app.route('/api/chat/messages', methods=['GET'])
-@login_required
-def get_messages():
-    group_id = request.args.get('group_id')
-    try:
-        limit = int(request.args.get('limit', 50))
-        limit = min(max(limit, 1), 200)
-    except (ValueError, TypeError):
-        limit = 50
-    
-    group = ChatGroup.query.get(group_id)
-    if not group:
-        return jsonify({
-            'success': False,
-            'message': 'Group not found'
-        }), 404
-    
-    if group.society_name != current_user.society_name:
-        return jsonify({
-            'success': False,
-            'message': 'Unauthorized'
-        }), 403
-    
-    messages = ChatMessage.query.filter_by(group_id=group_id).order_by(
-        ChatMessage.created_at.desc()
-    ).limit(limit).all()
-    
-    messages.reverse()
-    
-    return jsonify({
-        'success': True,
-        'messages': [{
-            'id': msg.id,
-            'message': msg.message,
-            'sender_id': msg.sender_id,
-            'sender_name': msg.sender_name,
-            'created_at': api_timestamp(msg.created_at) if msg.created_at else None
-        } for msg in messages]
-    })
-
-
 @app.route('/api/activity-logs', methods=['GET'])
 @login_required
 def get_activity_logs():
@@ -2121,6 +2018,49 @@ def log_activity(action, description, user):
     )
     db.session.add(activity)
     db.session.commit()
+
+
+def queue_society_application_notifications(approval, society_id):
+    """Keep the notification and application in the same transaction."""
+    db.session.flush()
+    admins = User.query.filter_by(role='admin', is_approved=True,
+                                  society_name=approval.society_name).filter(
+        (User.society_id == society_id) | User.society_id.is_(None)
+    ).all()
+    role = 'security guard' if approval.user_type == 'guard' else 'resident'
+    for admin in admins:
+        db.session.add(Notification(
+            user_id=admin.id, title='New society access request',
+            message=f'{approval.requester_name} requested {role} access. Review the request in Members.',
+            notification_type='society_application', society_name=approval.society_name,
+            related_id=approval.id,
+        ))
+    return [admin.id for admin in admins]
+
+
+def send_society_approval_email(recipient, society_name):
+    """Report SMTP submission separately; approval has already committed."""
+    if os.environ.get('APPROVAL_EMAIL_ENABLED', '').lower() != 'true':
+        return 'disabled'
+    host, username, password = (os.environ.get(key) for key in ('SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD'))
+    if not all((host, username, password)):
+        return 'not_configured'
+    try:
+        message = EmailMessage()
+        message['Subject'] = 'Your Urvoic account was approved'
+        message['From'] = os.environ.get('SMTP_FROM') or username
+        message['To'] = recipient
+        message.set_content(
+            f'Your request to join {society_name} was approved. Open Urvoic and sign in with the same method you used to apply.'
+        )
+        with smtplib.SMTP(host, int(os.environ.get('SMTP_PORT', 587)), timeout=5) as server:
+            server.starttls()
+            server.login(username, password)
+            server.send_message(message)
+        return 'sent'
+    except (OSError, ValueError):
+        app.logger.warning('Urvoic approval email could not be submitted to SMTP')
+        return 'failed'
 
 
 def create_notification(user_id, title, message, notification_type, society_name=None, related_id=None):
@@ -3284,21 +3224,33 @@ def review_account(user_id, action, role=None):
         society_name=current_user.society_name, status='pending')
     if action == 'approve':
         user.is_approved = True
-        requests.update({'status': 'approved'})
-    else:
-        requests.delete()
-        PasswordResetToken.query.filter_by(user_id=user.id).delete()
-        GoogleIdentity.query.filter_by(user_id=user.id).delete()
-        db.session.delete(user)
+        requests.update({'status': 'approved', 'handled_by_id': current_user.id,
+                         'handled_by_name': current_user.full_name, 'handled_at': datetime.utcnow()})
+        recipient, society_name = user.email, user.society_name
+        db.session.add(Notification(
+            user_id=user.id, title='Society access approved',
+            message=f'Your request to join {society_name} was approved. You now have access to your dashboard.',
+            notification_type='society_application_approved', society_name=society_name,
+        ))
+        db.session.commit()
+        emit_notification(user.id, {'type': 'society_application_approved'})
+        email_status = send_society_approval_email(recipient, society_name)
+        message = ('Request approved. An approval email was submitted.' if email_status == 'sent' else
+                   'Request approved. Ask the applicant to sign in; their approval will appear in Urvoic.')
+        return jsonify({'success': True, 'message': message, 'email_status': email_status})
+    requests.delete()
+    PasswordResetToken.query.filter_by(user_id=user.id).delete()
+    GoogleIdentity.query.filter_by(user_id=user.id).delete()
+    db.session.delete(user)
     db.session.commit()
-    return jsonify({'success': True, 'message': 'Request approved' if action == 'approve' else 'Request rejected'})
+    return jsonify({'success': True, 'message': 'Request rejected'})
 
 
 def review_join_request(action):
     if current_user.role != 'admin' or not current_user.society_name:
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    approval = db.session.get(ApprovalRequest, (request.get_json(silent=True) or {}).get('request_id'),
-                              with_for_update=True)
+    request_id = (request.get_json(silent=True) or {}).get('request_id')
+    approval = db.session.get(ApprovalRequest, request_id) if request_id else None
     if not approval or approval.user_type == 'business' or approval.society_name != current_user.society_name or approval.status != 'pending':
         return jsonify({'success': False, 'message': 'Pending request not found'}), 404
     return review_account(approval.requester_id, action)
@@ -3924,92 +3876,246 @@ def send_payment_reminder():
     return jsonify({'success': True, 'message': 'Reminder added to the resident’s Urvoic notifications'})
 
 
+CHAT_RETENTION_DAYS = 7
+_CHAT_CLEANUP_INTERVAL = 900
+_chat_cleanup_lock = Lock()
+_chat_cleanup_next = 0.0
+
+
+def chat_cutoff():
+    return datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=CHAT_RETENTION_DAYS)
+
+
+def active_chat_messages():
+    return ChatMessage.query.filter(ChatMessage.created_at > chat_cutoff())
+
+
+def purge_expired_chat_messages(batch_size=5000):
+    """Delete one bounded batch. A DB lock prevents overlapping hosted jobs."""
+    batch_size = min(5000, max(1, int(batch_size)))
+    if db.engine.dialect.name == 'postgresql':
+        count = db.session.execute(
+            text('SELECT public.urvoic_purge_chat_messages(:batch)'), {'batch': batch_size}
+        ).scalar_one()
+    else:
+        expired_ids = db.session.query(ChatMessage.id).filter(
+            ChatMessage.created_at <= chat_cutoff()
+        ).order_by(ChatMessage.created_at, ChatMessage.id).limit(batch_size)
+        count = ChatMessage.query.filter(ChatMessage.id.in_(expired_ids)).delete(synchronize_session=False)
+    db.session.commit()
+    return count
+
+
+def begin_chat_cleanup():
+    # Supabase Cron does the same job when available. This is the no-Cron fallback.
+    global _chat_cleanup_next
+    if app.testing:
+        return
+    with _chat_cleanup_lock:
+        now = monotonic()
+        if now < _chat_cleanup_next:
+            return
+        _chat_cleanup_next = now + _CHAT_CLEANUP_INTERVAL
+    def sweep():
+        with app.app_context():
+            try:
+                purge_expired_chat_messages()
+            except SQLAlchemyError:
+                db.session.rollback()
+                app.logger.exception('Scheduled Urvoic chat retention sweep failed')
+    socketio.start_background_task(sweep)
+
+
+@app.cli.command('purge-expired-chat-messages')
+def purge_chat_command():
+    """Run a bounded expiry sweep against this configured database."""
+    click.echo(f'Deleted {purge_expired_chat_messages()} expired chat messages.')
+
+
+def chat_identity():
+    return (current_user.is_authenticated and current_user.is_approved
+            and current_user.role in ('resident', 'admin', 'guard')
+            and bool(current_user.society_name))
+
+
+def chat_group_for_society(group_id):
+    if not chat_identity() or not group_id:
+        return None
+    return ChatGroup.query.filter_by(id=group_id, society_name=current_user.society_name).first()
+
+
+def chat_access(group):
+    if not group:
+        return None
+    if group.group_type != 'restricted' or current_user.role == 'admin':
+        return 'joined'
+    entry = db.session.get(ChatGroupAccess, (group.id, current_user.id))
+    return {'approved': 'joined', 'pending': 'pending'}.get(entry.status, 'not_requested') if entry else 'not_requested'
+
+
+def chat_message_payload(message, group_id, photo):
+    return {
+        'id': message.id, 'message': message.message, 'sender_id': message.sender_id,
+        'sender_name': message.sender_name,
+        'avatar_url': url_for('chat_avatar', group_id=group_id, user_id=message.sender_id) if photo else None,
+        'created_at': api_timestamp(message.created_at), 'is_mine': message.sender_id == current_user.id,
+    }
+
+
+@app.route('/api/chat/groups', methods=['GET'])
 @app.route('/api/chat-groups/society', methods=['GET'])
 @login_required
 def get_society_chat_groups():
-    if not current_user.society_name:
+    if not chat_identity():
         return jsonify({'success': False, 'message': 'Join a society to use society chat'}), 403
-    society_group = ChatGroup.query.filter_by(
-        society_name=current_user.society_name,
-        group_type='society'
-    ).first()
-    
+    begin_chat_cleanup()
+    society = current_user.society_name
+    society_group = ChatGroup.query.filter_by(society_name=society, group_type='society').first()
     if not society_group:
-        society_group = ChatGroup(
-            name='Entire Society',
-            group_type='society',
-            society_name=current_user.society_name,
-            created_by_id=current_user.id
-        )
-        db.session.add(society_group)
+        if db.engine.dialect.name == 'postgresql':
+            db.session.execute(text('SELECT pg_advisory_xact_lock(1783310462, hashtext(:society))'), {'society': society})
+            society_group = ChatGroup.query.filter_by(society_name=society, group_type='society').first()
+        if not society_group:
+            db.session.add(ChatGroup(name='Entire Society', group_type='society', society_name=society, created_by_id=current_user.id))
         db.session.commit()
-    
-    all_groups = ChatGroup.query.filter_by(society_name=current_user.society_name).all()
-    
-    groups_data = []
-    for g in all_groups:
-        last_msg = ChatMessage.query.filter_by(group_id=g.id).order_by(ChatMessage.created_at.desc()).first()
-        groups_data.append({
-            'id': g.id,
-            'name': g.name,
-            'group_type': g.group_type,
-            'last_message': last_msg.message if last_msg else None,
-            'last_sender': last_msg.sender_name if last_msg else None,
-            'last_time': api_timestamp(last_msg.created_at) if last_msg and last_msg.created_at else None
-        })
-    
-    return jsonify({'success': True, 'groups': groups_data})
+
+    groups = ChatGroup.query.filter_by(society_name=society).order_by(ChatGroup.id).all()
+    restricted = [group.id for group in groups if group.group_type == 'restricted']
+    statuses = dict(db.session.query(ChatGroupAccess.group_id, ChatGroupAccess.status).filter(
+        ChatGroupAccess.user_id == current_user.id, ChatGroupAccess.group_id.in_(restricted)
+    ).all()) if restricted and current_user.role != 'admin' else {}
+    access = {g.id: ('joined' if current_user.role == 'admin' or g.group_type != 'restricted' else
+                     {'approved': 'joined', 'pending': 'pending'}.get(statuses.get(g.id), 'not_requested')) for g in groups}
+    visible_group_ids = [gid for gid, state in access.items() if state == 'joined']
+    previews = {}
+    if visible_group_ids:
+        latest = db.session.query(ChatMessage.id.label('message_id'), func.row_number().over(
+            partition_by=ChatMessage.group_id, order_by=(ChatMessage.created_at.desc(), ChatMessage.id.desc())
+        ).label('position')).filter(ChatMessage.group_id.in_(visible_group_ids), ChatMessage.created_at > chat_cutoff()).subquery()
+        previews = {m.group_id: m for m in ChatMessage.query.join(latest, latest.c.message_id == ChatMessage.id)
+                    .filter(latest.c.position == 1).all()}
+    return jsonify({'success': True, 'retention_days': CHAT_RETENTION_DAYS, 'groups': [{
+        'id': g.id, 'name': g.name, 'group_type': g.group_type, 'access_state': access[g.id],
+        'can_request_join': g.group_type == 'restricted' and access[g.id] == 'not_requested',
+        'created_at': api_timestamp(g.created_at),
+        'last_message': previews[g.id].message if g.id in previews else None,
+        'last_sender': previews[g.id].sender_name if g.id in previews else None,
+        'last_time': api_timestamp(previews[g.id].created_at) if g.id in previews else None
+    } for g in groups]})
 
 
+@app.route('/api/chat/groups', methods=['POST'])
 @app.route('/api/chat-groups/create', methods=['POST'])
 @login_required
 def create_chat_group_new():
-    data = request.get_json()
-    
-    group = ChatGroup(
-        name=data['name'],
-        group_type='custom',
-        society_name=current_user.society_name,
-        created_by_id=current_user.id
-    )
+    if not chat_identity():
+        return jsonify({'success': False, 'message': 'Society membership is required'}), 403
+    data = request.get_json(silent=True) or {}
+    name, visibility = data.get('name'), data.get('visibility', 'open')
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100 or visibility not in ('open', 'approval'):
+        return jsonify({'success': False, 'message': 'Enter a group name of up to 100 characters'}), 400
+    if visibility == 'approval' and current_user.role != 'admin':
+        return jsonify({'success': False, 'message': 'Only a society admin can create an approval-only group'}), 403
+    group = ChatGroup(name=name.strip(), group_type='restricted' if visibility == 'approval' else 'custom',
+                      society_name=current_user.society_name, created_by_id=current_user.id)
     db.session.add(group)
     db.session.commit()
-    
     return jsonify({'success': True, 'message': 'Group created', 'group_id': group.id})
 
 
+@app.route('/api/chat-groups/<int:group_id>/join-request', methods=['POST'])
+@login_required
+def request_chat_group_access(group_id):
+    group = chat_group_for_society(group_id)
+    if not group:
+        return jsonify({'success': False, 'message': 'Group not found'}), 404
+    state = chat_access(group)
+    if state != 'not_requested':
+        return jsonify({'success': True, 'access_state': state})
+    admins = User.query.filter_by(society_name=group.society_name, role='admin', is_approved=True).all()
+    if not admins:
+        return jsonify({'success': False, 'message': 'No society admin is available to review this request'}), 409
+    db.session.add(ChatGroupAccess(group_id=group.id, user_id=current_user.id, status='pending'))
+    for admin in admins:
+        db.session.add(Notification(user_id=admin.id, title='Chat access request',
+            message=f'{current_user.full_name} asked to join {group.name}. Open Residents Chat to review.',
+            notification_type='chat_join_request', society_name=group.society_name, related_id=group.id))
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        existing = db.session.get(ChatGroupAccess, (group_id, current_user.id))
+        if not existing:
+            raise
+        return jsonify({'success': True, 'access_state': 'joined' if existing.status == 'approved' else 'pending'})
+    for admin in admins:
+        emit_notification(admin.id, {'type': 'chat_join_request'})
+    return jsonify({'success': True, 'access_state': 'pending', 'message': 'Join request sent to your society admin'})
+
+
+@app.route('/api/chat-groups/join-requests', methods=['GET'])
+@login_required
+def list_chat_group_access_requests():
+    if not chat_identity() or current_user.role != 'admin':
+        return jsonify({'success': False, 'message': 'Society admin access required'}), 403
+    rows = db.session.query(ChatGroupAccess, ChatGroup, User).join(
+        ChatGroup, ChatGroupAccess.group_id == ChatGroup.id
+    ).join(User, ChatGroupAccess.user_id == User.id).filter(
+        ChatGroup.society_name == current_user.society_name, ChatGroup.group_type == 'restricted',
+        ChatGroupAccess.status == 'pending', User.society_name == current_user.society_name,
+        User.is_approved.is_(True), User.role.in_(('resident', 'guard'))
+    ).order_by(ChatGroupAccess.requested_at, ChatGroupAccess.user_id).all()
+    return jsonify({'success': True, 'requests': [{'group_id': group.id, 'group_name': group.name,
+        'user_id': member.id, 'user_name': member.full_name} for _, group, member in rows]})
+
+
+@app.route('/api/chat-groups/<int:group_id>/join-requests/<int:user_id>/approve', methods=['POST'])
+@login_required
+def approve_chat_group_access(group_id, user_id):
+    if not chat_identity() or current_user.role != 'admin':
+        return jsonify({'success': False, 'message': 'Society admin access required'}), 403
+    group = chat_group_for_society(group_id)
+    member = db.session.get(User, user_id)
+    if (not group or group.group_type != 'restricted' or not member or not member.is_approved
+            or member.society_name != group.society_name or member.role not in ('resident', 'guard')):
+        return jsonify({'success': False, 'message': 'Join request not found'}), 404
+    entry = db.session.get(ChatGroupAccess, (group_id, user_id), with_for_update=True)
+    if not entry:
+        return jsonify({'success': False, 'message': 'Join request not found'}), 404
+    if entry.status != 'approved':
+        entry.status, entry.decided_at = 'approved', datetime.now(timezone.utc).replace(tzinfo=None)
+        db.session.add(Notification(user_id=member.id, title='Chat access approved',
+            message=f'You can now open {group.name} in Residents Chat.',
+            notification_type='chat_join_approved', society_name=group.society_name, related_id=group.id))
+        db.session.commit()
+        emit_notification(member.id, {'type': 'chat_join_approved'})
+    return jsonify({'success': True, 'message': 'Chat access approved'})
+
+
 @app.route('/api/chat-groups/<int:group_id>/messages', methods=['GET'])
+@app.route('/api/chat/messages', methods=['GET'], defaults={'group_id': None})
 @login_required
 def get_group_messages(group_id):
-    group = ChatGroup.query.get(group_id)
-    if not group or group.society_name != current_user.society_name:
-        return jsonify({'success': False, 'message': 'Group not found'}), 404
-    
-    messages = ChatMessage.query.filter_by(group_id=group_id).order_by(ChatMessage.created_at.desc()).limit(50).all()
-    
-    users = {item.id: item for item in User.query.filter(User.id.in_({message.sender_id for message in messages})).all()}
-    return jsonify({
-        'success': True,
-        'messages': [{
-            'id': m.id,
-            'message': m.message,
-            'sender_id': m.sender_id,
-            'sender_name': m.sender_name,
-            'avatar_url': url_for('chat_avatar', group_id=group.id, user_id=m.sender_id)
-            if users.get(m.sender_id) and users[m.sender_id].profile_photo else None,
-            'created_at': api_timestamp(m.created_at) if m.created_at else None,
-            'is_mine': m.sender_id == current_user.id
-        } for m in reversed(messages)]
-    })
+    group_id = group_id or request.args.get('group_id', type=int)
+    group = chat_group_for_society(group_id)
+    if chat_access(group) != 'joined':
+        return jsonify({'success': False, 'message': 'Group not found or access is pending'}), 404
+    begin_chat_cleanup()
+    limit = min(max(request.args.get('limit', default=50, type=int), 1), 200)
+    messages = active_chat_messages().filter(ChatMessage.group_id == group.id).order_by(
+        ChatMessage.created_at.desc(), ChatMessage.id.desc()).limit(limit).all()
+    senders = dict(db.session.query(User.id, func.coalesce(User.profile_photo, '') != '').filter(
+        User.id.in_({m.sender_id for m in messages})).all()) if messages else {}
+    return jsonify({'success': True, 'retention_days': CHAT_RETENTION_DAYS, 'messages': [
+        chat_message_payload(m, group.id, senders.get(m.sender_id)) for m in reversed(messages)]})
 
 
 @app.route('/api/chat-groups/<int:group_id>/avatar/<int:user_id>')
 @login_required
 def chat_avatar(group_id, user_id):
-    group = db.session.get(ChatGroup, group_id)
-    if not group or not group.society_name or group.society_name != current_user.society_name:
-        return image_response(None)
-    if not ChatMessage.query.filter_by(group_id=group_id, sender_id=user_id).first():
+    group = chat_group_for_society(group_id)
+    if chat_access(group) != 'joined' or not active_chat_messages().filter(
+            ChatMessage.group_id == group_id, ChatMessage.sender_id == user_id).first():
         return image_response(None)
     sender = db.session.get(User, user_id)
     photo = sender.profile_photo if sender else None
@@ -4018,30 +4124,29 @@ def chat_avatar(group_id, user_id):
     return image_response(photo)
 
 
-@app.route('/api/chat-groups/<int:group_id>/send', methods=['POST'])
-@login_required
-def send_group_message(group_id):
-    group = ChatGroup.query.get(group_id)
-    if not group or group.society_name != current_user.society_name:
-        return jsonify({'success': False, 'message': 'Group not found'}), 404
-    
-    data = request.get_json(silent=True) or {}
-    content = data.get('message')
-    if not isinstance(content, str) or not content.strip() or len(content.strip()) > 2000:
-        return jsonify({'success': False, 'message': 'Enter a message of up to 2,000 characters'}), 400
-    
-    message = ChatMessage(
-        message=content.strip(),
-        group_id=group_id,
-        sender_id=current_user.id,
-        sender_name=current_user.full_name
-    )
+def persist_chat_message(group_id, content):
+    group = chat_group_for_society(group_id)
+    if chat_access(group) != 'joined':
+        return {'success': False, 'message': 'Group not found or access is pending'}, 404
+    if not isinstance(content, str) or not 1 <= len(content.strip()) <= 2000:
+        return {'success': False, 'message': 'Enter a message of up to 2,000 characters'}, 400
+    begin_chat_cleanup()
+    message = ChatMessage(message=content.strip(), group_id=group.id,
+                          sender_id=current_user.id, sender_name=current_user.full_name)
     db.session.add(message)
     db.session.commit()
-    log_activity('Chat message sent', f'Sent a message in {group.name}', current_user)
-    socketio.emit('new_message', {'group_id': group_id, 'id': message.id}, room=f'chat_{group_id}')
-    
-    return jsonify({'success': True, 'message': 'Message sent', 'message_id': message.id})
+    socketio.emit('new_message', {'group_id': group.id, 'id': message.id}, room=f'chat_{group.id}')
+    return {'success': True, 'message': 'Message sent', 'message_id': message.id}, 200
+
+
+@app.route('/api/chat-groups/<int:group_id>/send', methods=['POST'])
+@app.route('/api/chat/messages', methods=['POST'], defaults={'group_id': None})
+@login_required
+def send_group_message(group_id):
+    data = request.get_json(silent=True) or {}
+    supplied = data.get('group_id')
+    payload, code = persist_chat_message(group_id or (supplied if type(supplied) is int else None), data.get('message'))
+    return jsonify(payload), code
 
 
 @app.route('/api/rating', methods=['POST'])
@@ -4273,78 +4378,45 @@ def get_business_stats():
 
 
 @socketio.on('connect')
-def handle_connect():
-    if hasattr(current_user, 'id') and current_user.is_authenticated and current_user.is_approved:
-        join_room(f"user_{current_user.id}")
-        if current_user.society_name:
-            join_room(f"society_{current_user.society_name}")
-
-
-@socketio.on('disconnect')
-def handle_disconnect():
-    if hasattr(current_user, 'id') and current_user.is_authenticated:
-        leave_room(f"user_{current_user.id}")
-        leave_room(f"society_{current_user.society_name}")
+def handle_connect(auth=None):
+    if not current_user.is_authenticated or not current_user.is_approved:
+        return False
+    join_room(f"user_{current_user.id}")
+    if current_user.society_name:
+        join_room(f"society_{current_user.society_name}")
 
 
 @socketio.on('join_chat_group')
 def handle_join_group(data):
-    if not current_user.is_authenticated or not current_user.is_approved:
-        return
-    group_id = (data or {}).get('group_id')
-    group = ChatGroup.query.get(group_id) if group_id else None
-    if not group or group.society_name != current_user.society_name:
-        return
-    join_room(f"chat_{group_id}")
-    emit('user_joined', {'user': current_user.full_name}, room=f"chat_{group_id}")
+    supplied = data.get('group_id') if isinstance(data, dict) else None
+    group = chat_group_for_society(supplied if type(supplied) is int else None)
+    if chat_access(group) != 'joined':
+        return {'success': False}
+    join_room(f'chat_{group.id}')
+    return {'success': True}
 
 
 @socketio.on('join_user_room')
 def handle_join_user_room(data):
-    user_id = (data or {}).get('user_id')
-    if user_id and hasattr(current_user, 'id') and current_user.is_authenticated and current_user.is_approved:
-        if current_user.id == user_id:
-            join_room(f"user_{user_id}")
+    # The connect handler already subscribes permissioned sockets to their own user room.
+    supplied = data.get('user_id') if isinstance(data, dict) else None
+    if current_user.is_authenticated and current_user.is_approved and supplied == current_user.id:
+        join_room(f'user_{current_user.id}')
 
 
 @socketio.on('leave_chat_group')
 def handle_leave_group(data):
-    group_id = (data or {}).get('group_id')
-    if group_id:
-        leave_room(f"chat_{group_id}")
+    supplied = data.get('group_id') if isinstance(data, dict) else None
+    if type(supplied) is int:
+        leave_room(f'chat_{supplied}')
 
 
 @socketio.on('send_message')
 def handle_send_message(data):
-    if not current_user.is_authenticated or not current_user.is_approved:
-        return
-    
-    group_id = (data or {}).get('group_id')
-    message_text = (data or {}).get('message')
-    
-    if not group_id or not message_text:
-        return
-
-    group = ChatGroup.query.get(group_id)
-    if not group or group.society_name != current_user.society_name:
-        return
-    
-    chat_message = ChatMessage(
-        group_id=group_id,
-        sender_id=current_user.id,
-        sender_name=current_user.full_name,
-        message=message_text
-    )
-    db.session.add(chat_message)
-    db.session.commit()
-    
-    emit('new_message', {
-        'id': chat_message.id,
-        'sender_id': current_user.id,
-        'sender_name': current_user.full_name,
-        'message': message_text,
-        'created_at': api_timestamp(chat_message.created_at) if chat_message.created_at else None
-    }, room=f"chat_{group_id}")
+    if not isinstance(data, dict) or type(data.get('group_id')) is not int:
+        return {'success': False, 'message': 'Group not found'}
+    result, _status = persist_chat_message(data['group_id'], data.get('message'))
+    return result
 
 
 def emit_notification(user_id, notification_data):
