@@ -17,8 +17,8 @@ DO $roles$
 DECLARE target text;
 BEGIN
     FOR target IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated') LOOP
-        EXECUTE format('REVOKE ALL ON TABLE public.business_membership_event FROM %I', target);
-        EXECUTE format('REVOKE ALL ON SEQUENCE public.business_membership_event_id_seq FROM %I', target);
+        EXECUTE 'REVOKE ALL ON TABLE public.business_membership_event FROM ' || quote_ident(target);
+        EXECUTE 'REVOKE ALL ON SEQUENCE public.business_membership_event_id_seq FROM ' || quote_ident(target);
     END LOOP;
 END
 $roles$;
