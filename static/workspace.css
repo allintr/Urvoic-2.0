@@ -571,6 +571,8 @@
     cursor: pointer;
     overflow-wrap: anywhere;
 }
+:is(.workspace, .public-site) .footer-col .footer-social-link { display: inline-flex; align-items: center; gap: 7px; }
+.footer-social-link svg { flex: none; }
 :is(.workspace, .public-site) .footer-col :is(button, a):hover { text-decoration: underline; color: white; }
 :is(.workspace, .public-site) .footer-bottom { grid-column: 1 / -1; margin: 15px 0 0; padding: 13px 0 0; border-top: 1px solid #fcfff433; text-align: left; }
 :is(.workspace, .public-site) .copyright { color: #c9e1d4; margin: 0; font-size: .75rem; }

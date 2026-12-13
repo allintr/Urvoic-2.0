@@ -406,6 +406,15 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
         data = resp.get_json()
         self.assertNotIn("debug_token", data)
 
+    def test_footer_links_to_urvoic_social_profiles(self):
+        page = app.test_client().get('/').get_data(as_text=True)
+        footer = page.split('<footer class="site-footer">', 1)[1].split('</footer>', 1)[0]
+        for name, url in [('Instagram', 'https://www.instagram.com/urvoic'),
+                          ('YouTube', 'https://youtube.com/@urvoic')]:
+            link = footer.split(f'href="{url}" target="_blank" rel="noopener noreferrer">', 1)[1].split("</a>", 1)[0]
+            self.assertIn('<svg aria-hidden="true"', link)
+            self.assertIn(f"<span>{name}</span>", link)
+
     def test_public_auth_controls_are_independently_opt_in(self):
         client = app.test_client()
         for verify, recovery in ((False, False), (True, False), (False, True), (True, True)):
