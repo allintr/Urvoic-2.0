@@ -187,8 +187,95 @@ def shift_time_utc(value):
     return stamp.astimezone(timezone.utc).replace(tzinfo=None)
 
 
+VISITOR_HISTORY_HOURS = 24
+VISITOR_NOTICE_TYPES = ('visitor_permission', 'visitor_arrival')
+_visitor_cleanup_lock = Lock()
+_visitor_cleanup_next = 0.0
+
+
+def visitor_history_cutoff():
+    return datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=VISITOR_HISTORY_HOURS)
+
+
+def visitor_history_timestamp():
+    return case(
+        (db.or_(VisitorLog.status.in_(('inside', 'exited')), VisitorLog.guard_check_in_time.is_not(None),
+                VisitorLog.entry_time.is_not(None)),
+         func.coalesce(VisitorLog.guard_check_in_time, VisitorLog.entry_time, VisitorLog.guard_check_out_time,
+                       VisitorLog.exit_time, VisitorLog.created_at)),
+        (db.or_(VisitorLog.status.in_(('denied', 'rejected')), VisitorLog.permission_status.in_(('denied', 'rejected'))),
+         func.coalesce(VisitorLog.decision_at, VisitorLog.created_at))
+    )
+
+
+def retained_visitors():
+    stamp = visitor_history_timestamp()
+    return VisitorLog.query.filter(db.or_(stamp.is_(None), stamp > visitor_history_cutoff()))
+
+
+def visitor_history_expired(visitor):
+    if visitor.status in ('inside', 'exited') or visitor.guard_check_in_time or visitor.entry_time:
+        stamp = (visitor.guard_check_in_time or visitor.entry_time or visitor.guard_check_out_time
+                 or visitor.exit_time or visitor.created_at)
+    elif (visitor.status in ('denied', 'rejected') or visitor.permission_status in ('denied', 'rejected')):
+        stamp = visitor.decision_at or visitor.created_at
+    else:
+        stamp = None
+    return bool(stamp and stamp <= visitor_history_cutoff())
+
+
+def purge_expired_visitor_history(batch_size=1000):
+    batch = max(1, min(5000, int(batch_size)))
+    if db.engine.dialect.name == 'postgresql':
+        count = db.session.execute(text('SELECT public.urvoic_purge_visitor_history(:batch)'), {'batch': batch}).scalar_one()
+    else:
+        ids = [row[0] for row in db.session.query(VisitorLog.id).filter(
+            visitor_history_timestamp() <= visitor_history_cutoff()
+        ).order_by(VisitorLog.id).limit(batch).all()]
+        if not ids:
+            return 0
+        Notification.query.filter(Notification.notification_type.in_(VISITOR_NOTICE_TYPES),
+                                  Notification.related_id.in_(ids)).delete(synchronize_session=False)
+        count = VisitorLog.query.filter(VisitorLog.id.in_(ids)).delete(synchronize_session=False)
+    db.session.commit()
+    return count
+
+
+@app.before_request
+def schedule_visitor_history_sweep():
+    global _visitor_cleanup_next
+    if app.testing or not request.path.startswith(('/dashboard/', '/api/visitor', '/api/notifications')):
+        return
+    if not current_user.is_authenticated or not current_user.is_approved:
+        return
+    with _visitor_cleanup_lock:
+        now = monotonic()
+        if now < _visitor_cleanup_next:
+            return
+        first_sweep = _visitor_cleanup_next == 0.0
+        _visitor_cleanup_next = now + 300
+
+    def sweep():
+        with app.app_context():
+            try:
+                removed = 0
+                # Clear the existing backlog in bounded batches; later sweeps handle any overflow.
+                for _ in range(10):
+                    count = purge_expired_visitor_history(1000)
+                    removed += count
+                    if count < 1000:
+                        break
+                if first_sweep or removed:
+                    print(f'Urvoic visitor retention sweep: {removed} expired visits removed', flush=True)
+            except SQLAlchemyError:
+                db.session.rollback()
+                app.logger.exception('Urvoic visitor history retention sweep failed')
+    socketio.start_background_task(sweep)
+
+
 def can_view_visitor(visitor):
-    if not visitor or not visitor.society_name or visitor.society_name != current_user.society_name:
+    if (not visitor or not visitor.society_name or visitor.society_name != current_user.society_name
+            or visitor_history_expired(visitor)):
         return False
     return (current_user.role == 'admin' or is_guard_user(current_user)
             or (is_household_user(current_user)
@@ -500,6 +587,9 @@ class ActivityLog(db.Model):
     user_type = db.Column(db.String(20))
     society_name = db.Column(db.String(200))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    __table_args__ = (db.Index('uq_activity_urvoic_rating_once', 'user_id', unique=True,
+                               postgresql_where=text("action = 'Urvoic Rating'"),
+                               sqlite_where=text("action = 'Urvoic Rating'")),)
 
 
 class Announcement(db.Model):
@@ -564,6 +654,7 @@ class VisitorLog(db.Model):
     is_pre_approved = db.Column(db.Boolean, default=False)
     entry_time = db.Column(db.DateTime)
     exit_time = db.Column(db.DateTime)
+    decision_at = db.Column(db.DateTime)
     guard_check_in_time = db.Column(db.DateTime)
     guard_check_out_time = db.Column(db.DateTime)
     is_pre_approved_service = db.Column(db.Boolean, default=False)
@@ -1761,7 +1852,8 @@ def get_activity_logs():
     activities = [{
         'id': log.id,
         'action': log.action,
-        'description': log.description,
+        'description': (log.action if log.created_at and log.created_at <= visitor_history_cutoff()
+                        and log.action in ('Visitor Entry', 'Permission Request', 'Visitor Permission') else log.description),
         'user_name': log.user_name,
         'user_type': log.user_type,
         'created_at': api_timestamp(log.created_at) if log.created_at else None
@@ -2104,10 +2196,12 @@ def record_role_change(user, role, title, message):
 @app.route('/api/notifications', methods=['GET'])
 @login_required
 def get_notifications():
-    notifications = Notification.query.filter_by(
-        user_id=current_user.id
-    ).order_by(Notification.created_at.desc()).limit(50).all()
-    
+    active_ids = retained_visitors().with_entities(VisitorLog.id).statement
+    visible = Notification.query.filter_by(user_id=current_user.id).filter(db.or_(
+        Notification.notification_type.notin_(VISITOR_NOTICE_TYPES), Notification.related_id.in_(active_ids)
+    ))
+    notifications = visible.order_by(Notification.created_at.desc()).limit(50).all()
+
     role_notice = unread_role_change(current_user)
     notice = {'id': role_notice.id, 'title': role_notice.title, 'message': role_notice.message} if role_notice else None
     return jsonify({
@@ -2123,7 +2217,7 @@ def get_notifications():
             'is_read': n.is_read,
             'created_at': api_timestamp(n.created_at) if n.created_at else None
         } for n in notifications],
-        'unread_count': Notification.query.filter_by(user_id=current_user.id, is_read=False).count()
+        'unread_count': visible.filter_by(is_read=False).count()
     })
 
 
@@ -2207,7 +2301,7 @@ def create_visitor_log():
     db.session.add(visitor)
     db.session.flush()
     queue_visitor_permission(visitor, host)
-    log_activity('Visitor Entry', f'Guard logged visitor {visitor.visitor_name} for flat {flat}', current_user)
+    log_activity('Visitor Entry', f'Guard logged a visitor for flat {flat}', current_user)
     notify_visitor_host(visitor)
     return jsonify({'success': True, 'message': 'Permission request sent to the selected resident', 'visitor_id': visitor.id})
 
@@ -2236,7 +2330,7 @@ def ask_visitor_permission(visitor_id):
     visitor.permission_status = 'pending'
     visitor.status = 'permission_requested'
     queue_visitor_permission(visitor, host)
-    log_activity('Permission Request', f'Guard requested permission for visitor {visitor.visitor_name}', current_user)
+    log_activity('Permission Request', 'Guard asked a resident to approve a visitor', current_user)
     notify_visitor_host(visitor)
     return jsonify({'success': True, 'message': 'Permission request sent to the selected resident'})
 
@@ -2244,7 +2338,7 @@ def ask_visitor_permission(visitor_id):
 @app.route('/api/visitor-log', methods=['GET'])
 @login_required
 def get_visitor_logs():
-    query = VisitorLog.query
+    query = retained_visitors()
     
     if current_user.role == 'admin' or is_guard_user(current_user):
         query = query.filter_by(society_name=current_user.society_name)
@@ -2329,11 +2423,12 @@ def decide_visitor_permission(visitor_id, action):
             'message': 'Invalid action'
         }), 400
     
+    visitor.decision_at = datetime.utcnow()
     Notification.query.filter_by(user_id=current_user.id, notification_type='visitor_permission',
                                  related_id=visitor.id, is_read=False).update({'is_read': True})
     db.session.commit()
     
-    log_activity('Visitor Permission', f"Resident {action}ed visitor {visitor.visitor_name}", current_user)
+    log_activity('Visitor Permission', "Resident approved a visitor" if action == 'allow' else "Resident declined a visitor", current_user)
     
     if visitor.guard_id:
         socketio.emit('visitor_permission_update', {
@@ -3786,7 +3881,7 @@ def get_pending_visitors_admin():
     if current_user.role not in ['admin', 'guard']:
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
     
-    pending = VisitorLog.query.filter_by(
+    pending = retained_visitors().filter_by(
         society_name=current_user.society_name,
         permission_status='pending'
     ).order_by(VisitorLog.created_at.desc()).all()
@@ -3824,7 +3919,7 @@ def approve_visitor_admin():
     data = request.get_json()
     visitor = db.session.get(VisitorLog, data['visitor_id'], with_for_update=True)
     
-    if not visitor or visitor.society_name != current_user.society_name:
+    if not can_view_visitor(visitor):
         return jsonify({'success': False, 'message': 'Visitor not found'}), 404
     
     if visitor.guard_id is not None:
@@ -3832,6 +3927,7 @@ def approve_visitor_admin():
     if visitor.status in ('inside', 'exited'):
         return jsonify({'success': False, 'message': 'Visit has already started'}), 409
     visitor.permission_status = 'approved'
+    visitor.decision_at = datetime.utcnow()
     db.session.commit()
     
     return jsonify({'success': True, 'message': 'Visitor approved'})
@@ -3846,7 +3942,7 @@ def reject_visitor_admin():
     data = request.get_json()
     visitor = db.session.get(VisitorLog, data['visitor_id'], with_for_update=True)
     
-    if not visitor or visitor.society_name != current_user.society_name:
+    if not can_view_visitor(visitor):
         return jsonify({'success': False, 'message': 'Visitor not found'}), 404
     
     if visitor.guard_id is not None:
@@ -3854,6 +3950,8 @@ def reject_visitor_admin():
     if visitor.status in ('inside', 'exited'):
         return jsonify({'success': False, 'message': 'Visit has already started'}), 409
     visitor.permission_status = 'rejected'
+    visitor.status = 'rejected'
+    visitor.decision_at = datetime.utcnow()
     db.session.commit()
     
     return jsonify({'success': True, 'message': 'Visitor rejected'})
@@ -3910,7 +4008,7 @@ def get_expected_visitors_guard():
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
     
     today = society_today()
-    expected = VisitorLog.query.filter(
+    expected = retained_visitors().filter(
         VisitorLog.society_name == current_user.society_name,
         VisitorLog.permission_status.in_(['approved', 'allowed', 'pre-approved']),
         VisitorLog.status != 'inside',
@@ -3938,7 +4036,7 @@ def get_visitors_currently_inside():
     if current_user.role not in ['guard', 'admin']:
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
     
-    inside = VisitorLog.query.filter(
+    inside = retained_visitors().filter(
         VisitorLog.society_name == current_user.society_name,
         VisitorLog.status == 'inside'
     ).all()
@@ -4441,21 +4539,36 @@ def send_group_message(group_id):
     return jsonify(payload), code
 
 
+PLATFORM_RATING_ACTIONS = ('Rated App', 'Urvoic Rating')
+
+
+def urvoic_rating_score():
+    return case(*[(ActivityLog.description.endswith(f' rated Urvoic {value}/5 stars'), value)
+                  for value in range(1, 6)])
+
+
+def saved_urvoic_rating(user_id):
+    score = urvoic_rating_score()
+    return db.session.query(score).filter(
+        ActivityLog.user_id == user_id, ActivityLog.action.in_(PLATFORM_RATING_ACTIONS),
+        score.is_not(None)
+    ).order_by(ActivityLog.id.desc()).limit(1).scalar()
+
+
 @app.route('/api/super-admin/urvoic-feedback')
 @login_required
 def super_admin_urvoic_feedback():
     if current_user.role != 'super_admin' or not current_user.is_approved:
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
 
-    # Match only the established platform-rating log format. Do not count service reviews.
-    score = case(*[(ActivityLog.description.endswith(f' rated Urvoic {value}/5 stars'), value)
-                   for value in range(1, 6)])
+    # Keep the last rating from accounts that rated before the one-time limit.
+    score = urvoic_rating_score()
     ranked = db.session.query(
         ActivityLog.id.label('id'), ActivityLog.user_name.label('name'), ActivityLog.society_name.label('society'),
         ActivityLog.created_at.label('created_at'), score.label('score'),
         func.row_number().over(partition_by=ActivityLog.user_id, order_by=ActivityLog.id.desc()).label('revision')
     ).filter(
-        ActivityLog.action == 'Rated App', ActivityLog.user_id.is_not(None), score.is_not(None)
+        ActivityLog.action.in_(PLATFORM_RATING_ACTIONS), ActivityLog.user_id.is_not(None), score.is_not(None)
     ).subquery()
     rows = db.session.query(
         ranked, func.count().over().label('total'), func.avg(ranked.c.score).over().label('average')
@@ -4472,17 +4585,39 @@ def super_admin_urvoic_feedback():
     return response
 
 
-@app.route('/api/rating', methods=['POST'])
+@app.route('/api/rating', methods=['GET', 'POST'])
 @login_required
 def submit_rating():
-    data = request.get_json()
+    if current_user.role not in ('resident', 'admin', 'guard', 'business') or not current_user.is_approved:
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+
+    user_id = current_user.id
+    existing = saved_urvoic_rating(user_id)
+    if request.method == 'GET':
+        response = jsonify({'success': True, 'rating': existing})
+        response.cache_control.private = True
+        response.cache_control.no_store = True
+        return response
+
+    def already_rated(score):
+        return jsonify({'success': False, 'rating': score, 'message': 'You’ve already rated Urvoic.'}), 409
+
+    if existing is not None:
+        return already_rated(existing)
+    data = request.get_json(silent=True) or {}
     rating = data.get('rating')
-    if not isinstance(rating, int) or isinstance(rating, bool) or not 1 <= rating <= 5:
+    if type(rating) is not int or not 1 <= rating <= 5:
         return jsonify({'success': False, 'message': 'Choose a rating from 1 to 5'}), 400
-    
-    log_activity('Rated App', f"{current_user.full_name} rated Urvoic {rating}/5 stars", current_user)
-    
-    return jsonify({'success': True, 'message': 'Thank you for your rating!'})
+    try:
+        log_activity('Urvoic Rating', f"{current_user.full_name} rated Urvoic {rating}/5 stars", current_user)
+    except IntegrityError:
+        # Two tabs may submit before either sees the first save. The unique index chooses one winner.
+        db.session.rollback()
+        current = saved_urvoic_rating(user_id)
+        if current is not None:
+            return already_rated(current)
+        raise
+    return jsonify({'success': True, 'rating': rating, 'message': 'Thank you for your rating!'})
 
 
 @app.route('/api/admin/activity-log', methods=['GET'])
@@ -4498,7 +4633,7 @@ def get_admin_activity_log():
 def get_visitor_history():
     if not current_user.society_name or (not is_guard_user(current_user) and not is_household_user(current_user)):
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    query = VisitorLog.query.filter_by(society_name=current_user.society_name)
+    query = retained_visitors().filter_by(society_name=current_user.society_name)
     if current_user.role == 'resident':
         query = query.filter(
             func.upper(func.trim(VisitorLog.flat_number)) == (current_user.flat_number or '').strip().upper(),

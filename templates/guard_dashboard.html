@@ -13,9 +13,9 @@
     
     <link rel="stylesheet" href="/static/urvoic-dialog.css?v=1">
     <script src="/static/urvoic-dialog.js?v=1" defer></script>
-    <script src="/static/guard_dashboard.js?v=visitor-host-1" defer></script>
+    <script src="/static/guard_dashboard.js?v=urvoic-rating-once-1" defer></script>
     <link rel="stylesheet" href="/static/dashboard-interactions.css?v=notice-layout-1">
-    <script src="/static/dashboard-interactions.js?v=photo-compression-1" defer></script>
+    <script src="/static/dashboard-interactions.js?v=urvoic-rating-once-1" defer></script>
     <link rel="icon" href="/static/urvoic-mark.png">
     <link rel="stylesheet" href="/static/workspace.css">
     <link rel="stylesheet" href="/static/role-operations.css?v=1">
@@ -125,7 +125,7 @@
           <summary>About Urvoic and platform feedback</summary>
           <p>Urvoic connects residents, society teams and local service providers in one place.</p>
           <div id="urvoic-rating" class="star-rating-icons" aria-label="Rate Urvoic">
-            {% for rating in range(1,6) %}<button type="button" class="ops-star" data-rating="{{ rating }}" aria-label="Rate Urvoic {{ rating }} out of 5"><i data-lucide="star"></i></button>{% endfor %}
+            {% for rating in range(1,6) %}<button type="button" disabled class="ops-star" data-rating="{{ rating }}" aria-label="Rate Urvoic {{ rating }} out of 5"><i data-lucide="star"></i></button>{% endfor %}
           </div>
           <p id="rating-message" class="rating-message-text" role="status">Choose a rating to share feedback.</p>
         </details>
@@ -137,7 +137,7 @@
             <div class="page-header">
                 <button class="icon-btn" onclick="showGuardDashboardPage()"><i data-lucide="arrow-left"></i></button>
                 <div class="page-header-icon" style="background-color: var(--blue-bg); color: var(--blue);"><i data-lucide="door-open"></i></div>
-                <div><h1 class="page-title">Visitor Log</h1><p class="page-subtitle">Request permission for visitor entry</p></div>
+                <div><h1 class="page-title">Visitor Log</h1><p class="page-subtitle">Request permission for visitor entry. Entries expire 24 hours after check-in.</p></div>
             </div>
             
             <div class="ops-subgrid"><section class="page-card ops-feature">

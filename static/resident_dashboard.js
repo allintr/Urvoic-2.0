@@ -133,30 +133,7 @@ function paintResidentStars(container, selected) {
     });
 }
 
-function initRatingStars() {
-    const container = document.getElementById('urvoic-rating');
-    const status = document.getElementById('rating-message');
-    container?.addEventListener('click', async event => {
-        const button = event.target.closest('button[data-rating]');
-        if (!button || button.disabled) return;
-        const buttons = [...container.querySelectorAll('button')];
-        buttons.forEach(item => { item.disabled = true; });
-        try {
-            const response = await fetch('/api/rating', {
-                method: 'POST', headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({rating: Number(button.dataset.rating)})
-            });
-            const result = await response.json();
-            if (!response.ok || !result.success) throw new Error(result.message);
-            paintResidentStars(container, Number(button.dataset.rating));
-            status.textContent = 'Thank you for your feedback.';
-        } catch (error) {
-            status.textContent = error.message || 'Could not submit your rating. Please try again.';
-        } finally {
-            buttons.forEach(item => { item.disabled = false; });
-        }
-    });
-}
+
 
 function loadMyProfileData() {
     fetch('/api/current-user')
@@ -1198,8 +1175,6 @@ function showToast(message, type) {
 }
 
 // --- RATING SCRIPT (Dashboard) ---
-function initRating() {
-}
 
 // --- REVIEW FORM STAR SCRIPT ---
 function initReviewStars() {
@@ -1421,7 +1396,6 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // --- Initialize all functions that were in body.onload ---
-    initRating();
     initReviewStars();
     document.getElementById('review-category')?.addEventListener('change', loadBusinessesForReview);
     initAnnouncementButtons();
@@ -1429,7 +1403,6 @@ document.addEventListener('DOMContentLoaded', function() {
     document.getElementById('resident-my-requests')?.addEventListener('toggle', event => {
         if (event.currentTarget.open) loadMyMaintenanceRequests();
     });
-    initRatingStars();
 
     initBackButtonHandling();
     initHomeLinkNav();

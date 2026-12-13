@@ -207,6 +207,103 @@
         remove.addEventListener('click', () => change('DELETE'));
     }
 
+    function installUrvoicRating() {
+        const stars = document.getElementById('urvoic-rating');
+        const form = document.getElementById('admin-feedback-form');
+        const status = document.getElementById('rating-message') || document.getElementById('admin-feedback-status');
+        if ((!stars && !form) || !status) return;
+
+        const buttons = [...(stars?.querySelectorAll('button[data-rating]') || [])];
+        const fieldset = form?.querySelector('fieldset');
+        const submit = form?.querySelector('button[type="submit"]');
+        let saved = null;
+        let busy = false;
+        let syncing = false;
+        const valid = rating => Number.isInteger(rating) && rating >= 1 && rating <= 5;
+
+        function setDisabled(disabled) {
+            buttons.forEach(button => { button.disabled = disabled; });
+            if (fieldset) fieldset.disabled = disabled;
+            if (submit) submit.disabled = disabled;
+        }
+
+        function showSaved(rating) {
+            saved = rating;
+            buttons.forEach(button => {
+                const value = Number(button.dataset.rating);
+                button.classList.toggle('is-filled', value <= rating);
+                button.classList.toggle('is-rated', value <= rating);
+                button.setAttribute('aria-pressed', String(value === rating));
+            });
+            form?.querySelectorAll('input[name="rating"]').forEach(input => {
+                input.checked = Number(input.value) === rating;
+            });
+            setDisabled(true);
+            status.textContent = 'You rated Urvoic ' + rating + ' out of 5. Thank you!';
+        }
+
+        async function refreshRating() {
+            if (busy || syncing || saved !== null) return;
+            syncing = true;
+            setDisabled(true);
+            status.textContent = 'Checking your Urvoic rating…';
+            try {
+                const response = await fetch('/api/rating', {cache: 'no-store'});
+                const result = await response.json();
+                if (!response.ok) throw new Error();
+                if (valid(result.rating)) showSaved(result.rating);
+                else status.textContent = 'You can rate Urvoic once.';
+            } catch {
+                status.textContent = 'Could not check your rating. You can still try submitting.';
+            } finally {
+                syncing = false;
+                if (saved === null) setDisabled(false);
+            }
+        }
+
+        async function sendRating(rating) {
+            if (busy || syncing || saved !== null || !valid(rating)) return;
+            busy = true;
+            try {
+                const confirmed = await window.urvoicDialog.confirm({
+                    title: 'Submit ' + rating + ' out of 5?',
+                    message: 'You can rate Urvoic only once per account.',
+                    confirmLabel: 'Submit rating'
+                });
+                if (!confirmed) return;
+                setDisabled(true);
+                const response = await fetch('/api/rating', {
+                    method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({rating})
+                });
+                const result = await response.json();
+                if ((response.ok || response.status === 409) && valid(result.rating)) {
+                    showSaved(result.rating);
+                    status.tabIndex = -1;
+                    status.focus();
+                } else {
+                    throw new Error(result.message);
+                }
+            } catch (error) {
+                status.textContent = error.message || 'Could not submit your rating. Try again.';
+            } finally {
+                busy = false;
+                if (saved === null) setDisabled(false);
+            }
+        }
+
+        stars?.addEventListener('click', event => {
+            const button = event.target.closest('button[data-rating]');
+            if (button && stars.contains(button) && !button.disabled) void sendRating(Number(button.dataset.rating));
+        });
+        form?.addEventListener('submit', event => {
+            event.preventDefault();
+            if (!submit?.disabled) void sendRating(Number(new FormData(form).get('rating')));
+        });
+        window.addEventListener('focus', () => { if (saved === null) void refreshRating(); });
+        void refreshRating();
+    }
+
     function installNotifications() {
         const panel = document.getElementById('notificationPanel');
         const list = panel?.querySelector('.notification-list[id]');
@@ -522,9 +619,22 @@
         return {open};
     }
 
+    function refreshVisibleVisitorHistory() {
+        if (document.hidden || !document.getElementById('visitor-log-view')?.classList.contains('active-view')) return;
+        const role = document.body.classList;
+        if (role.contains('workspace--resident')) window.loadResidentVisitors?.();
+        else if (role.contains('workspace--guard')) window.loadGuardVisitorLog?.();
+        else if (role.contains('workspace--admin')) window.loadVisitorLog?.();
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
+        if (document.getElementById('visitor-log-view')) {
+            window.addEventListener('focus', refreshVisibleVisitorHistory);
+            window.setInterval(refreshVisibleVisitorHistory, 60000);
+        }
         window.urvoicAnnouncements = createAnnouncementFeed();
         installPhotoControls();
+        installUrvoicRating();
         installNotifications();
         installActions();
     });

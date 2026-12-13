@@ -32,6 +32,8 @@ from app import (
     BusinessSociety,
     MaintenanceRequest,
     VisitorLog,
+    Notification,
+    purge_expired_visitor_history,
     ChatGroup,
     ChatMessage,
     purge_expired_chat_messages,
@@ -876,6 +878,61 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
         self.assertEqual(guard.post(f'/api/guard/visitor-checkout/{visitor_id}').status_code, 410)
 
 
+    def test_visitor_history_expires_after_24h_without_touching_pending_visits(self):
+        now = datetime(2027, 1, 15, 14, 15)
+        cutoff = now - timedelta(hours=24)
+        with app.app_context():
+            def visit(name, **values):
+                base = dict(visitor_name=name, visitor_phone='0000000000', society_name='Alpha Society',
+                            flat_number='A-102', resident_id=self.ids['res_a'], guard_id=self.ids['guard_a'],
+                            created_at=cutoff - timedelta(hours=1), status='permission_requested', permission_status='pending')
+                row = VisitorLog(**{**base, **values})
+                db.session.add(row)
+                db.session.flush()
+                return row.id
+            closed = visit('Expired check-in', status='inside', guard_check_in_time=cutoff, entry_time=cutoff,
+                           permission_status='allowed')
+            declined = visit('Expired denial', status='denied', permission_status='denied', decision_at=cutoff)
+            still_recent = visit('Recent check-in', status='inside', guard_check_in_time=cutoff + timedelta(minutes=1),
+                                 permission_status='allowed')
+            recently_denied = visit('Recently decided', status='denied', permission_status='denied', decision_at=now)
+            pending = visit('Awaiting permission')
+            preapproved = visit('Future prescheduled visitor', is_pre_approved=True, status='pending',
+                                permission_status='pre-approved', expected_date='2027-01-17', guard_id=None)
+            for vid, kind in ((closed, 'visitor_arrival'), (declined, 'visitor_permission'), (closed, 'payment'),
+                              (pending, 'visitor_permission')):
+                db.session.add(Notification(user_id=self.ids['res_a'], title='Notice', message='Test',
+                                            notification_type=kind, society_name='Alpha Society', related_id=vid))
+            db.session.commit()
+        resident, guard, admin = (app.test_client() for _ in range(3))
+        for c, email in ((resident, 'res_a@test.com'), (guard, 'guard_a@test.com'), (admin, 'admin_a@test.com')):
+            self.assertEqual(self.login_as(c, email).status_code, 200)
+        with patch('app.visitor_history_cutoff', return_value=cutoff):
+            for c in (resident, guard, admin):
+                rows = c.get('/api/visitor-logs/history').get_json()['visitors']
+                ids = {v['id'] for v in rows}
+                self.assertTrue({still_recent, recently_denied, pending, preapproved}.issubset(ids))
+                self.assertTrue({closed, declined}.isdisjoint(ids))
+            self.assertEqual(guard.post(f'/api/guard/visitor-checkin/{closed}').status_code, 404)
+            inside = {v['id'] for v in guard.get('/api/visitors/inside').get_json()['visitors_inside']}
+            self.assertIn(still_recent, inside)
+            self.assertNotIn(closed, inside)
+            inbox = resident.get('/api/notifications').get_json()
+            self.assertEqual({row['type'] for row in inbox['notifications']}, {'payment', 'visitor_permission'})
+            self.assertEqual(inbox['unread_count'], 2)
+            with app.app_context():
+                self.assertIsNotNone(db.session.get(VisitorLog, closed))
+                self.assertEqual(purge_expired_visitor_history(), 2)
+                self.assertEqual(purge_expired_visitor_history(), 0)
+                self.assertIsNone(db.session.get(VisitorLog, declined))
+                visitor_notices = Notification.query.filter(
+                    Notification.notification_type.in_(('visitor_permission', 'visitor_arrival'))
+                ).all()
+                self.assertEqual([n.related_id for n in visitor_notices], [pending])
+                self.assertEqual(Notification.query.filter_by(notification_type='payment', related_id=closed).count(), 1)
+                self.assertTrue(all(db.session.get(VisitorLog, ident) for ident in
+                                    (still_recent, recently_denied, pending, preapproved)))
+
     def test_guard_routes_visitor_approval_only_to_the_selected_resident(self):
         with app.app_context():
             peer = User(email='flat-peer@test.com', full_name='Flat Peer', phone='1000000000',
@@ -1286,18 +1343,50 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
             self.assertEqual(client.get(route).status_code, 403)
         empty = operator.get(route).get_json()
         self.assertEqual((empty['total'], empty['average'], empty['recent']), (0, None, []))
-        self.assertEqual(resident.post('/api/rating', json={'rating': 2}).status_code, 200)
+        with app.app_context():
+            for rating in (2, 5):
+                db.session.add(ActivityLog(action='Rated App', description=f'Resident A rated Urvoic {rating}/5 stars',
+                                           user_id=self.ids['res_a'], user_name='Resident A', society_name='Alpha Society'))
+            db.session.commit()
+        self.assertEqual(resident.get('/api/rating').get_json()['rating'], 5)
+        self.assertEqual(resident.post('/api/rating', json={'rating': 1}).status_code, 409)
         self.assertEqual(guard.post('/api/rating', json={'rating': 3}).status_code, 200)
-        self.assertEqual(resident.post('/api/rating', json={'rating': 5}).status_code, 200)
         reply = operator.get(route)
         self.assertEqual(reply.status_code, 200)
         self.assertTrue(reply.cache_control.no_store)
         result = reply.get_json()
         self.assertEqual((result['total'], result['average']), (2, 4.0))
-        self.assertEqual([row['rating'] for row in result['recent']], [5, 3])
-        self.assertEqual(result['recent'][0]['society'], 'Alpha Society')
-        self.assertEqual(result['recent'][0]['name'], 'Resident A')
+        self.assertEqual([row['rating'] for row in result['recent']], [3, 5])
+        self.assertEqual(result['recent'][1]['society'], 'Alpha Society')
+        self.assertEqual(result['recent'][1]['name'], 'Resident A')
         self.assertNotIn('email', result['recent'][0])
+
+    def test_one_time_urvoic_rating_is_shared_across_sessions_and_role_changes(self):
+        accounts = ('res_a@test.com', 'guard_a@test.com', 'admin_a@test.com', 'biz@test.com')
+        for email in accounts:
+            first, second = app.test_client(), app.test_client()
+            for client in (first, second):
+                self.assertEqual(self.login_as(client, email).status_code, 200)
+            initial = first.get('/api/rating')
+            self.assertIsNone(initial.get_json()['rating'])
+            self.assertTrue(initial.cache_control.no_store)
+            self.assertEqual(first.post('/api/rating', json={'rating': True}).status_code, 400)
+            self.assertEqual(first.post('/api/rating', json={'rating': 4}).get_json()['rating'], 4)
+            repeat = second.post('/api/rating', json={'rating': 5})
+            self.assertEqual(repeat.status_code, 409)
+            self.assertEqual(repeat.get_json()['rating'], 4)
+        operator, first = app.test_client(), app.test_client()
+        self.login_as(operator, 'admin_a@test.com')
+        self.login_as(first, 'res_a@test.com')
+        self.assertEqual(operator.post('/api/admin/promote-resident', json={'user_id': self.ids['res_a']}).status_code, 200)
+        self.assertEqual(first.get('/api/rating').get_json()['rating'], 4)
+        self.assertEqual(first.post('/api/rating', json={'rating': 1}).status_code, 409)
+        with app.app_context():
+            self.assertEqual(ActivityLog.query.filter_by(action='Urvoic Rating').count(), 4)
+            db.session.add(ActivityLog(action='Urvoic Rating', description='Duplicate', user_id=self.ids['res_a']))
+            with self.assertRaises(IntegrityError):
+                db.session.commit()
+            db.session.rollback()
 
     def test_super_admin_can_reassign_revoked_business_from_memberships(self):
         with app.app_context():

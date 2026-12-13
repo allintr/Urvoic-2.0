@@ -14,7 +14,6 @@ function escapeHtml(str) {
 
 document.addEventListener('DOMContentLoaded', () => {
     window.lucide?.createIcons();
-    initRating();
     initSidebar();
     initAnnouncementPage();
     initMemberTabs();
@@ -208,22 +207,7 @@ function showToast(message, type) {
     window.urvoicToast(message, type);
 }
 
-function initRating() {
-    const form = document.getElementById('admin-feedback-form');
-    if (!form) return;
-    form.addEventListener('submit', async event => {
-        event.preventDefault();
-        const button = form.querySelector('button[type="submit"]');
-        if (button.disabled) return;
-        const status = document.getElementById('admin-feedback-status');
-        button.disabled = true;
-        try {
-            await adminRequest('/api/rating', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({rating:Number(new FormData(form).get('rating'))})});
-            status.textContent = 'Your rating was submitted.';
-            form.querySelector('fieldset').disabled = true;
-        } catch(error) { status.textContent = error.message || 'Rating could not be submitted.'; button.disabled = false; }
-    });
-}
+
 
 function initSidebar() {
     const hamburgerBtn = document.getElementById('hamburger-btn');

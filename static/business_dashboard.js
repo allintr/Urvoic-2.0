@@ -101,7 +101,6 @@ document.addEventListener('DOMContentLoaded', () => {
     initViewSwitcher();
     initSidebar();
     
-    initRating();
     initProfileEdit();
     initBookingTabs();
     initScheduleModal();
@@ -779,24 +778,7 @@ function initSidebar() {
 }
 
 // --- Rating Logic (for Dashboard) ---
-function initRating() {
-    const buttons = Array.from(document.querySelectorAll('#urvoic-rating .ops-star'));
-    const message = document.getElementById('rating-message');
-    buttons.forEach(button => button.addEventListener('click', async () => {
-        buttons.forEach(star => { star.disabled = true; });
-        const rating = Number(button.dataset.rating);
-        try {
-            const response = await fetch('/api/rating', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({rating})});
-            const result = await response.json();
-            if (!response.ok || !result.success) throw new Error(result.message);
-            buttons.forEach(star => star.classList.toggle('is-rated', Number(star.dataset.rating) <= rating));
-            message.textContent = 'Thanks for rating Urvoic.';
-        } catch (error) {
-            message.textContent = error.message || 'Could not save your rating. Try again.';
-            buttons.forEach(star => { star.disabled = false; });
-        }
-    }));
-}
+
 
 
 
