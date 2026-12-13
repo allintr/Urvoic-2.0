@@ -6,15 +6,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Business Dashboard | Urvoic</title>
     
-    <link rel="stylesheet" href="/static/business_dashboard.css?v=workspace-1">
+    <link rel="stylesheet" href="/static/business_dashboard.css?v=platform-billing-1">
     
     <script src="/static/workspace-icons.js?v=1" defer></script>
     
     <link rel="stylesheet" href="/static/urvoic-dialog.css?v=1">
     <script src="/static/urvoic-dialog.js?v=1" defer></script>
-    <script src="/static/business_dashboard.js?v=dialog-1" defer></script>
+    <script src="/static/business_dashboard.js?v=platform-billing-1" defer></script>
     <link rel="stylesheet" href="/static/dashboard-interactions.css?v=notice-layout-1">
-    <script src="/static/dashboard-interactions.js?v=notice-layout-1" defer></script>
+    <script src="/static/dashboard-interactions.js?v=business-billing-1" defer></script>
     <link rel="icon" href="/static/urvoic-mark.png">
     <link rel="stylesheet" href="/static/workspace.css">
     <link rel="stylesheet" href="/static/role-operations.css?v=1">
@@ -40,6 +40,7 @@
         <button type="button" class="btn-sidebar" data-page="dashboard" data-workspace-view="dashboard-view"><i data-lucide="layout-dashboard" aria-hidden="true"></i><span>Home</span></button>
         <button type="button" class="btn-sidebar" data-page="bookings" data-workspace-view="bookings-view"><i data-lucide="calendar-check" aria-hidden="true"></i><span>Bookings</span></button>
         <button type="button" class="btn-sidebar" data-page="schedule" data-workspace-view="schedule-view"><i data-lucide="calendar-clock" aria-hidden="true"></i><span>Schedule</span></button>
+        <button type="button" class="btn-sidebar" data-page="platform-billing" data-workspace-view="platform-billing-view"><i data-lucide="wallet" aria-hidden="true"></i><span>Platform bills</span></button>
         <button type="button" class="btn-sidebar" data-page="reviews" data-workspace-view="reviews-view"><i data-lucide="star" aria-hidden="true"></i><span>Reviews</span></button>
     </div>
     <div class="sidebar-footer">
@@ -102,6 +103,7 @@
             <div class="ops-action-list"><button type="button" data-page="bookings"><i data-lucide="calendar-check" aria-hidden="true"></i><span><strong>Bookings</strong><small>Accept, schedule, decline or complete jobs</small></span></button>
 <button type="button" data-page="schedule"><i data-lucide="calendar-clock" aria-hidden="true"></i><span><strong>Schedule</strong><small>Browse weekly and monthly appointments</small></span></button>
 <button type="button" data-page="reviews"><i data-lucide="star" aria-hidden="true"></i><span><strong>Reviews</strong><small>Filter ratings and reply to customers</small></span></button>
+<button type="button" data-page="platform-billing"><i data-lucide="wallet" aria-hidden="true"></i><span><strong>Platform bills</strong><small>See Urvoic account charges and receipts</small></span></button>
 <button type="button" data-page="profile"><i data-lucide="user-cog" aria-hidden="true"></i><span><strong>Business profile</strong><small>Manage contact details and your public profile</small></span></button></div>
           </section>
           <aside class="ops-panel">
@@ -123,6 +125,20 @@
         </details>
       </main>
   </div>
+<div id="platform-billing-view" class="view-section">
+      <main class="page-main"><div class="container business-billing-workspace">
+        <div class="page-header">
+          <button class="icon-btn" type="button" data-page="dashboard" aria-label="Back to overview"><i data-lucide="arrow-left" aria-hidden="true"></i></button>
+          <div class="page-header-icon"><i data-lucide="wallet" aria-hidden="true"></i></div>
+          <div><h1 class="page-title">Platform bills</h1><p class="page-subtitle">Charges issued by Urvoic to this business. These are separate from customer bookings.</p></div>
+        </div>
+        <div class="business-billing-grid">
+          <section class="ops-panel" aria-labelledby="business-billing-due"><header><p class="ops-kicker">OPEN BALANCE</p><h2 id="business-billing-due">Bills due</h2></header><ul id="business-platform-pending" class="business-bill-list" aria-live="polite"><li>Loading platform bills…</li></ul></section>
+          <section class="ops-panel" aria-labelledby="business-billing-history"><header><p class="ops-kicker">PAYMENT HISTORY</p><h2 id="business-billing-history">Paid bills</h2></header><ul id="business-platform-paid" class="business-bill-list" aria-live="polite"><li>Loading platform bills…</li></ul></section>
+        </div>
+      </div></main>
+  </div>
+
 <div id="profile-view" class="view-section">
       <main class="page-main">
           <div class="container">

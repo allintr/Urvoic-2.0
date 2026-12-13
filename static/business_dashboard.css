@@ -881,3 +881,14 @@ body{
 .calendar-bookings li { padding: 12px 0; border-bottom: 1px solid #dce6df; }
 .calendar-bookings li p { margin: 4px 0 0; color: #526960; }
 .review-reply-form textarea { display: block; width: 100%; max-width: 36rem; min-height: 80px; margin: 10px 0; padding: 9px; border: 1px solid #96baab; border-radius: 8px; font: inherit; }
+
+/* Platform charges stay separate from the booking workspace. */
+.business-billing-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; align-items: start; }
+.business-bill-list { list-style: none; padding: 0; margin: 12px 0 0; }
+.business-bill { border-top: 1px solid var(--line, #dce7e0); padding: 12px 0; }
+.business-bill header { display: flex; gap: 8px 14px; flex-wrap: wrap; align-items: baseline; justify-content: space-between; }
+.business-bill strong { min-width: 0; overflow-wrap: anywhere; }
+.business-bill header span { font-weight: 750; color: #17634b; }
+.business-bill p, .business-bill-empty { color: var(--quiet, #4f665a); margin: 5px 0; font-size: .87rem; }
+.business-bill button { margin-top: 5px; }
+@media (max-width: 720px) { .business-billing-grid { grid-template-columns: minmax(0,1fr); } }

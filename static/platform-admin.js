@@ -74,6 +74,38 @@ const billForm = document.getElementById('platform-bill-form');
 const billingStatus = document.getElementById('platform-bill-status');
 const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 
+const billRecipientType = document.getElementById('platform-bill-type');
+const societyBillPicker = document.getElementById('platform-bill-admin');
+const businessBillPicker = document.getElementById('platform-bill-business');
+
+function syncPlatformBillRecipient() {
+    const businessMode = billRecipientType.value === 'business';
+    document.getElementById('platform-bill-admin-field').hidden = businessMode;
+    document.getElementById('platform-bill-business-field').hidden = !businessMode;
+    societyBillPicker.disabled = businessMode;
+    businessBillPicker.disabled = !businessMode;
+}
+
+async function loadBusinessBillRecipients() {
+    const selected = businessBillPicker.value;
+    try {
+        const {businesses} = await api('/api/super-admin/business-bill-recipients');
+        businessBillPicker.replaceChildren(new Option(businesses.length ? 'Select a business' : 'No active businesses', ''),
+            ...businesses.map(item => new Option([item.name, item.owner !== item.name ? item.owner : '', item.email]
+                .filter(Boolean).join(' · '), item.id)));
+        if ([...businessBillPicker.options].some(option => option.value === selected)) businessBillPicker.value = selected;
+    } catch (error) {
+        businessBillPicker.replaceChildren(new Option('Business accounts could not load', ''));
+        billingStatus.textContent = error.message;
+    }
+}
+
+billRecipientType.addEventListener('change', () => {
+    syncPlatformBillRecipient();
+    if (billRecipientType.value === 'business') void loadBusinessBillRecipients();
+});
+syncPlatformBillRecipient();
+
 function drawSocietyDirectory() {
     const picker = document.getElementById('platform-bill-admin');
     const selected = picker.value;
@@ -107,6 +139,8 @@ function drawSocietyDirectory() {
                 bill.type = 'button';
                 bill.textContent = 'Create bill';
                 bill.addEventListener('click', () => {
+                    billRecipientType.value = 'society_admin';
+                    syncPlatformBillRecipient();
                     picker.value = String(admin.id);
                     billForm.scrollIntoView({block: 'center'});
                     billForm.elements.title.focus();
@@ -121,7 +155,8 @@ function drawSocietyDirectory() {
 
 billForm.addEventListener('submit', async event => {
     event.preventDefault();
-    const submit = billForm.querySelector('button');
+    const submit = billForm.querySelector('button[type="submit"]');
+    if (submit.disabled) return;
     submit.disabled = true;
     try {
         const fields = Object.fromEntries(new FormData(billForm));
@@ -129,6 +164,8 @@ billForm.addEventListener('submit', async event => {
         const result = await api('/api/platform-bills', 'POST', fields);
         billingStatus.textContent = result.message;
         billForm.reset();
+        billRecipientType.value = fields.recipient_type;
+        syncPlatformBillRecipient();
         await loadPlatformBills();
     } catch (error) {
         billingStatus.textContent = error.message;
@@ -151,7 +188,10 @@ async function loadPlatformBills() {
             const label = document.createElement('strong');
             label.textContent = bill.description + ' · ' + rupees.format(bill.amount);
             const detail = document.createElement('p');
-            detail.textContent = [bill.society, bill.payer_name, bill.status === 'paid' ? 'Paid' : 'Pending',
+            const payer = bill.recipient_type === 'business' ?
+                ['Business', bill.business_name, bill.business_name !== bill.payer_name ? bill.payer_name : ''] :
+                ['Society admin', bill.society, bill.payer_name];
+            detail.textContent = [...payer, bill.status === 'paid' ? 'Paid' : 'Pending',
                 bill.status === 'paid' ? bill.method?.replaceAll('_', ' ') : 'Due ' + bill.due_date].filter(Boolean).join(' · ');
             item.append(label, detail);
             if (bill.status === 'pending') {
@@ -167,8 +207,18 @@ async function loadPlatformBills() {
                 form.append(methods, submit);
                 form.addEventListener('submit', async event => {
                     event.preventDefault();
+                    if (submit.disabled) return;
                     submit.disabled = true;
                     try {
+                        if (!await window.urvoicDialog.confirm({
+                            title: 'Record received payment?',
+                            message: `Confirm Urvoic already received ${rupees.format(bill.amount)} for this bill. This does not collect money.`,
+                            confirmLabel: 'Record payment',
+                            cancelLabel: 'Cancel'
+                        })) {
+                            submit.disabled = false;
+                            return;
+                        }
                         const outcome = await api('/api/platform-bills/' + bill.id + '/record-payment', 'POST', {method: methods.value});
                         billingStatus.textContent = outcome.message;
                         await loadPlatformBills();
@@ -186,6 +236,80 @@ async function loadPlatformBills() {
         list.textContent = 'Platform bills could not load.';
     }
 }
+
+const membershipForm = document.getElementById('platform-membership-form');
+const membershipStatus = document.getElementById('platform-assign-status');
+const businessPicker = document.getElementById('platform-membership-business');
+const societyPicker = document.getElementById('platform-membership-society');
+const membershipSubmit = membershipForm.querySelector('[type="submit"]');
+const membershipDate = new Intl.DateTimeFormat('en-IN', {
+    dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata'
+});
+
+function drawBusinessMemberships() {
+    function updatePicker(picker, label, items, optionText) {
+        const selected = picker.value;
+        picker.replaceChildren(new Option(label, ''), ...items.map(item =>
+            new Option(optionText(item), String(item.id))));
+        if ([...picker.options].some(option => option.value === selected)) picker.value = selected;
+    }
+    updatePicker(businessPicker, 'Select an active business', overview.active_businesses,
+        item => item.name + ' · ' + item.email);
+    updatePicker(societyPicker, 'Select a society', overview.societies, item => item.name);
+    membershipSubmit.disabled = membershipForm.dataset.submitting === '1'
+        || !overview.active_businesses.length || !overview.societies.length;
+    setRows('memberships', overview.memberships.map(item => makeRow(item.business,
+        item.society + (item.provider_active ? '' : ' · Business suspended'), [
+            action('Revoke', '/api/super-admin/business-memberships/' + item.id, 'DELETE', null, {
+                title: 'Revoke membership?',
+                message: `${item.business} will lose its approved placement in ${item.society}.`,
+                confirmLabel: 'Revoke membership', destructive: true
+            })
+        ])));
+    const labels = {assigned: 'Assigned', revoked: 'Revoked', restored: 'Restored'};
+    setRows('membership-history', overview.membership_history.map(item => {
+        const controls = item.can_restore ? [
+            action('Restore membership', '/api/super-admin/business-memberships', 'POST', {
+                business_id: item.business_id, society_id: item.society_id,
+            }, {
+                title: 'Restore membership?',
+                message: `Give ${item.business} access to ${item.current_society} again?`,
+                confirmLabel: 'Restore membership',
+            })
+        ] : [];
+        const when = item.created_at ? membershipDate.format(new Date(item.created_at)) + ' IST' : '';
+        return makeRow(item.business, [item.society, labels[item.event], when].filter(Boolean).join(' · '), controls);
+    }));
+}
+
+membershipForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (membershipForm.dataset.submitting === '1' || !membershipForm.reportValidity()) return;
+    membershipForm.dataset.submitting = '1';
+    membershipSubmit.disabled = true;
+    membershipStatus.textContent = '';
+    const businessId = Number(businessPicker.value);
+    const societyId = Number(societyPicker.value);
+    try {
+        const confirmed = await window.urvoicDialog.confirm({
+            title: 'Assign business membership?',
+            message: `Give ${businessPicker.selectedOptions[0].textContent} access to ${societyPicker.selectedOptions[0].textContent}?`,
+            confirmLabel: 'Assign membership',
+        });
+        if (!confirmed) return;
+        const result = await api('/api/super-admin/business-memberships', 'POST', {
+            business_id: businessId, society_id: societyId,
+        });
+        membershipForm.reset();
+        await refresh();
+        membershipStatus.textContent = result.message;
+    } catch (error) {
+        membershipStatus.textContent = error.message;
+    } finally {
+        delete membershipForm.dataset.submitting;
+        membershipSubmit.disabled = !overview?.active_businesses.length || !overview?.societies.length;
+    }
+});
 
 async function refresh(message) {
     try {
@@ -212,13 +336,7 @@ async function refresh(message) {
                 action('Decline', path, 'POST', {action: 'reject'})
             ]);
         }));
-        setRows('memberships', overview.memberships.map(item => makeRow(item.business, item.society, [
-            action('Revoke', '/api/super-admin/business-memberships/' + item.id, 'DELETE', null, {
-                title: 'Revoke membership?',
-                message: `${item.business} will lose its approved placement in ${item.society}.`,
-                confirmLabel: 'Revoke membership', destructive: true
-            })
-        ])));
+        drawBusinessMemberships();
         drawSocietyDirectory();
         loadPlatformBills();
         drawAccounts();

@@ -248,6 +248,9 @@ function loadPageData(pageId) {
         case 'dashboard':
             loadBusinessDashboard();
             break;
+        case 'platform-billing':
+            loadBusinessPlatformBills();
+            break;
         case 'bookings':
             loadBusinessBookings();
             break;
@@ -700,6 +703,7 @@ function initViewSwitcher() {
         const query = document.getElementById('heroSearchInput').value.toLowerCase().trim();
         if (/review|rating|feedback/.test(query)) showPage('reviews');
         else if (/schedule|calendar|appointment/.test(query)) showPage('schedule');
+        else if (/bill|payment|charges|dues|receipt/.test(query)) showPage('platform-billing');
         else if (/booking|request|job/.test(query)) showPage('bookings');
         else if (/profile|business|account/.test(query)) showPage('profile');
         else showToast('No workspace tool matched that search.', 'info');
@@ -1039,3 +1043,101 @@ function navigateToInfo(pageKey) {
     }
 }
 
+
+
+function showBusinessPlatformBills() {
+    showPage('platform-billing');
+}
+
+let businessCheckoutLoader;
+function prepareBusinessCheckout() {
+    if (window.Razorpay) return Promise.resolve();
+    if (!businessCheckoutLoader) {
+        businessCheckoutLoader = new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+            script.addEventListener('load', () => window.Razorpay ? resolve() : reject(new Error('Online checkout could not load.')), {once: true});
+            script.addEventListener('error', () => reject(new Error('Online checkout could not load.')), {once: true});
+            document.head.append(script);
+        }).catch(error => {
+            businessCheckoutLoader = null;
+            throw error;
+        });
+    }
+    return businessCheckoutLoader;
+}
+
+let businessBillingRequest = 0;
+async function loadBusinessPlatformBills() {
+    const due = document.getElementById('business-platform-pending');
+    const paid = document.getElementById('business-platform-paid');
+    const sequence = ++businessBillingRequest;
+    const formatAmount = new Intl.NumberFormat('en-IN', {style:'currency', currency:'INR'});
+    const methodLabels = {bank_transfer:'Bank transfer', upi:'UPI', cash:'Cash', razorpay:'Razorpay'};
+    const formatDue = new Intl.DateTimeFormat('en-IN', {dateStyle:'medium', timeZone:'UTC'});
+    const empty = (list, message) => {
+        const placeholder = document.createElement('li');
+        placeholder.className = 'business-bill-empty';
+        placeholder.textContent = message;
+        list.replaceChildren(placeholder);
+    };
+    const billRow = bill => {
+        const item = document.createElement('li');
+        item.className = 'business-bill';
+        const line = document.createElement('header');
+        const title = document.createElement('strong');
+        title.textContent = bill.description || 'Urvoic platform bill';
+        const amount = document.createElement('span');
+        amount.textContent = formatAmount.format(bill.amount);
+        line.append(title, amount);
+        const details = document.createElement('p');
+        const date = new Date(bill.due_date);
+        details.textContent = bill.status === 'paid' ? [
+            'Paid', bill.paid_date ? window.urvoicTimestamp(bill.paid_date) : '', methodLabels[bill.method]
+        ].filter(Boolean).join(' · ') : Number.isNaN(date.getTime()) ? 'Pending' : 'Due ' + formatDue.format(date);
+        item.append(line, details);
+        if (bill.online_available) {
+            const control = document.createElement('button');
+            control.type = 'button';
+            control.className = 'ops-primary';
+            control.textContent = 'Pay online';
+            control.setAttribute('aria-label','Pay online: ' + title.textContent);
+            control.addEventListener('click', async () => {
+                if (control.disabled) return;
+                control.disabled = true;
+                try {
+                    await prepareBusinessCheckout();
+                    await window.openUrvoicCheckout(bill.id, 'Urvoic business platform bill', loadBusinessPlatformBills);
+                } catch (error) {
+                    showToast(error.message || 'Online checkout is unavailable.', 'error');
+                } finally {
+                    control.disabled = false;
+                }
+            });
+            item.append(control);
+        } else if (bill.status === 'pending') {
+            const note = document.createElement('p');
+            note.textContent = 'Contact Urvoic for payment instructions.';
+            item.append(note);
+        }
+        return item;
+    };
+    try {
+        const response = await fetch('/api/platform-bills');
+        const result = await response.json();
+        if (sequence !== businessBillingRequest) return;
+        if (!response.ok || !result.success) throw new Error(result.message);
+        const bills = result.bills.filter(bill => bill.recipient_type === 'business');
+        for (const [list, status, message] of [
+            [due,'pending','No platform bills due.'], [paid,'paid','No recorded payments yet.']
+        ]) {
+            const entries = bills.filter(bill => bill.status === status);
+            if (entries.length) list.replaceChildren(...entries.map(billRow));
+            else empty(list, message);
+        }
+    } catch (error) {
+        if (sequence !== businessBillingRequest) return;
+        empty(due, error.message || 'Bills could not load. Reopen Platform bills to try again.');
+        empty(paid, 'Payment history is unavailable.');
+    }
+}

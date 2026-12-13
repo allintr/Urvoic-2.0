@@ -20,7 +20,7 @@ Set the R2 account, access key, secret key, and bucket environment variables sho
 
 Run `flask --app app create-super-admin admin@example.com` from an operator environment connected to the production database. The command prompts for a unique password of at least 15 characters. Sign in with username `admin` on the standard login page. To change the password, run the same command with the registered email and `--reset-password`. A Render Free service does not include an interactive shell, so use an authorized operator environment with the production settings.
 
-Super Admin can issue a platform bill to an active society admin and record receipts collected by bank transfer, UPI or cash. To enable online payment of platform bills, set `RAZORPAY_PLATFORM_ENABLED=true` with the merchant keys and signed webhook configured. Enable only with the merchant account authorized to receive Urvoic platform charges. The `RAZORPAY_SOCIETIES` allowlist continues to control resident checkout.
+Super Admin can issue a platform bill to an active society admin or an active business account and record receipts already collected by bank transfer, UPI or cash. Business platform bills are billed directly to the business account and do not count as society dues or booking charges. To enable online payment of platform bills, set `RAZORPAY_PLATFORM_ENABLED=true` with the merchant keys and signed webhook configured. Enable only with the merchant account authorized to receive Urvoic platform charges. The `RAZORPAY_SOCIETIES` allowlist continues to control resident checkout.
 
 Business memberships already granted are visible and can be revoked in the Super Admin dashboard.
 

@@ -515,6 +515,19 @@ class BusinessSociety(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class BusinessMembershipEvent(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    business_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='SET NULL'))
+    society_id = db.Column(db.Integer, db.ForeignKey('society.id', ondelete='SET NULL'))
+    actor_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='SET NULL'))
+    business_name = db.Column(db.String(200), nullable=False)
+    society_name = db.Column(db.String(200), nullable=False)
+    event_type = db.Column(db.String(16), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+    __table_args__ = (db.CheckConstraint("event_type IN ('assigned', 'revoked', 'restored')"),)
+
+
 class VisitorLog(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     visitor_name = db.Column(db.String(100), nullable=False)
@@ -2749,11 +2762,24 @@ def razorpay_credentials():
     return (key, secret) if key and secret else None
 
 
+PLATFORM_BILL_TYPES = {'society_admin': 'platform_fee', 'business': 'business_platform_fee'}
+PAYER_PAYMENT_TYPES = {
+    'resident': frozenset(('society_bill', 'maintenance')),
+    'admin': frozenset((PLATFORM_BILL_TYPES['society_admin'],)),
+    'business': frozenset((PLATFORM_BILL_TYPES['business'],)),
+}
+
+
+def current_user_can_pay(payment):
+    return bool(payment and payment.payer_id == current_user.id
+                and payment.payment_type in PAYER_PAYMENT_TYPES.get(current_user.role, ()))
+
+
 def society_checkout_enabled(payment):
     allowed = {name.strip() for name in os.environ.get('RAZORPAY_SOCIETIES', '').split(',') if name.strip()}
     if not payment.amount or payment.amount < 1:
         return False
-    if payment.payment_type == 'platform_fee':
+    if payment.payment_type in PLATFORM_BILL_TYPES.values():
         return bool(razorpay_credentials() and os.environ.get('RAZORPAY_PLATFORM_ENABLED', '').lower() == 'true')
     return bool(razorpay_credentials() and payment.payment_type in ('society_bill', 'maintenance')
                 and payment.society_name in allowed)
@@ -2791,14 +2817,14 @@ def settle_gateway_payment(checkout, gateway_payment):
 @app.route('/api/payments/<int:payment_id>/verify', methods=['POST'])
 @login_required
 def verify_payment(payment_id):
-    if current_user.role not in ('resident', 'admin'):
+    if current_user.role not in PAYER_PAYMENT_TYPES:
         return jsonify({'success': False, 'message': 'Only eligible bill recipients may pay'}), 403
     credentials = razorpay_credentials()
     if not credentials:
         return jsonify({'success': False, 'message': 'Online payments are unavailable'}), 503
     payment = db.session.get(Payment, payment_id)
     checkout = db.session.get(PaymentCheckout, payment_id)
-    if not payment or payment.payer_id != current_user.id or (payment.payment_type == 'platform_fee') != (current_user.role == 'admin') or not checkout:
+    if not current_user_can_pay(payment) or not checkout:
         return jsonify({'success': False, 'message': 'Payment not found'}), 404
     data = request.get_json(silent=True) or {}
     gateway_id = data.get('razorpay_payment_id')
@@ -2834,16 +2860,16 @@ def razorpay_webhook():
 @app.route('/api/payments/<int:payment_id>/pay', methods=['POST'])
 @login_required
 def pay_payment(payment_id):
-    if current_user.role not in ('resident', 'admin'):
+    if current_user.role not in PAYER_PAYMENT_TYPES:
         return jsonify({'success': False, 'message': 'Only eligible bill recipients may pay'}), 403
     payment = db.session.get(Payment, payment_id, with_for_update=True)
-    if not payment or payment.payer_id != current_user.id or (payment.payment_type == 'platform_fee') != (current_user.role == 'admin'):
+    if not current_user_can_pay(payment):
         return jsonify({'success': False, 'message': 'Payment not found'}), 404
     if payment.status != 'pending':
         return jsonify({'success': False, 'message': 'Bill is not pending'}), 409
     credentials = razorpay_credentials()
     if not credentials or not society_checkout_enabled(payment):
-        return jsonify({'success': False, 'message': 'Online payment is unavailable for this bill. Contact your society or service provider.'}), 409
+        return jsonify({'success': False, 'message': 'Online payment is unavailable for this bill. Contact Urvoic for platform bills or your society for society bills.'}), 409
     try:
         amount = Decimal(str(payment.amount)) * 100
         if not amount.is_finite() or amount != amount.to_integral_value() or not 100 <= amount <= 2147483647:
@@ -2877,7 +2903,8 @@ def bill_form_values(data):
     title = data.get('title')
     description = data.get('description', '')
     due_date = data.get('due_date')
-    amount = parse_amount(data.get('amount'))
+    raw_amount = data.get('amount')
+    amount = None if isinstance(raw_amount, bool) else parse_amount(raw_amount)
     if not isinstance(title, str) or not title.strip() or len(title.strip()) > 150:
         raise ValueError('Enter a bill title of up to 150 characters')
     if not isinstance(description, str) or len(description) > 2000:
@@ -2893,15 +2920,19 @@ def bill_form_values(data):
 
 
 def enqueue_bill(payer, title, description, amount, due_date, payment_type, attachment=None):
+    # A platform bill to a business is not connected to its society placements.
+    society_name = None if payment_type == PLATFORM_BILL_TYPES['business'] else payer.society_name
     payment = Payment(payer_id=payer.id, payer_name=payer.full_name, payee_id=current_user.id,
         payee_name=current_user.full_name, amount=amount, payment_type=payment_type,
-        description=title + (' - ' + description if description else ''), society_name=payer.society_name,
+        description=title + (' - ' + description if description else ''), society_name=society_name,
         status='pending', due_date=due_date, attachment_id=attachment.id if attachment else None)
     db.session.add(payment)
     db.session.flush()
-    db.session.add(Notification(user_id=payer.id, title='New bill',
-        message=f'{title}: INR {amount:,.2f} due on {due_date}', notification_type='payment',
-        society_name=payer.society_name, related_id=payment.id))
+    business_bill = payment_type == PLATFORM_BILL_TYPES['business']
+    db.session.add(Notification(user_id=payer.id, title='New business platform bill' if business_bill else 'New bill',
+        message=f'{title}: INR {amount:,.2f} due on {due_date}',
+        notification_type='business_platform_bill' if business_bill else 'payment',
+        society_name=society_name, related_id=payment.id))
     return payment
 
 
@@ -2911,13 +2942,14 @@ def payment_photo(payment_id):
     payment = db.session.get(Payment, payment_id)
     if not payment or not payment.attachment_id:
         return image_response(None)
-    if payment.payment_type == 'platform_fee':
-        allowed = (current_user.id == payment.payee_id and current_user.role == 'super_admin') or (
-            current_user.id == payment.payer_id and current_user.role == 'admin')
-    else:
+    if payment.payment_type in PLATFORM_BILL_TYPES.values():
+        allowed = (current_user.id == payment.payee_id and current_user.role == 'super_admin') or current_user_can_pay(payment)
+    elif payment.payment_type in ('society_bill', 'maintenance'):
         allowed = (current_user.role == 'admin' and payment.society_name == current_user.society_name) or (
             current_user.role == 'resident' and payment.payer_id == current_user.id
             and payment.society_name == current_user.society_name)
+    else:
+        allowed = False
     attachment = db.session.get(BillAttachment, payment.attachment_id) if allowed else None
     if not attachment:
         return image_response(None)
@@ -2941,35 +2973,64 @@ def bill_recipients():
 @app.route('/api/platform-bills', methods=['GET', 'POST'])
 @login_required
 def platform_bills():
-    if current_user.role not in ('super_admin', 'admin'):
+    role = current_user.role
+    if role not in ('super_admin', 'admin', 'business'):
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
     if request.method == 'POST':
-        if current_user.role != 'super_admin':
+        if role != 'super_admin':
             return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-        data = request.get_json(silent=True) or {}
-        recipient = data.get('recipient_id')
-        admin = db.session.get(User, recipient) if type(recipient) is int else None
-        if not admin or admin.role != 'admin' or not admin.is_approved or not admin.society_name:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'success': False, 'message': 'Enter valid bill details'}), 400
+        recipient_type = data.get('recipient_type', 'society_admin')
+        if not isinstance(recipient_type, str) or recipient_type not in PLATFORM_BILL_TYPES:
+            return jsonify({'success': False, 'message': 'Select a valid recipient type'}), 400
+        recipient_id = data.get('recipient_id')
+        recipient = db.session.get(User, recipient_id) if type(recipient_id) is int else None
+        if recipient_type == 'business':
+            if not recipient or recipient.role != 'business' or recipient.user_type != 'business' or not recipient.is_approved:
+                return jsonify({'success': False, 'message': 'Select an active business account'}), 404
+        elif not recipient or recipient.role != 'admin' or not recipient.is_approved or not recipient.society_name:
             return jsonify({'success': False, 'message': 'Select an active society admin'}), 404
         try:
             title, description, amount, due_date = bill_form_values(data)
         except ValueError as error:
             return jsonify({'success': False, 'message': str(error)}), 400
-        payment = enqueue_bill(admin, title, description, amount, due_date, 'platform_fee')
+        payment = enqueue_bill(recipient, title, description, amount, due_date, PLATFORM_BILL_TYPES[recipient_type])
         db.session.commit()
         return jsonify({'success': True, 'message': 'Platform bill sent', 'payment_id': payment.id}), 201
 
-    query = Payment.query.filter_by(payment_type='platform_fee')
-    if current_user.role == 'admin':
-        query = query.filter_by(payer_id=current_user.id)
+    query = Payment.query.filter(Payment.payment_type.in_(tuple(PLATFORM_BILL_TYPES.values())))
+    if role != 'super_admin':
+        query = query.filter_by(payer_id=current_user.id).filter(Payment.payment_type.in_(PAYER_PAYMENT_TYPES[role]))
     bills = query.order_by(Payment.created_at.desc(), Payment.id.desc()).all()
+    business_payers = {}
+    if role == 'super_admin':
+        payer_ids = {item.payer_id for item in bills if item.payment_type == PLATFORM_BILL_TYPES['business']}
+        if payer_ids:
+            business_payers = dict(db.session.query(User.id, User.business_name).filter(User.id.in_(payer_ids)).all())
     return jsonify({'success': True, 'bills': [{
         'id': item.id, 'description': item.description, 'amount': item.amount, 'status': item.status,
         'society': item.society_name, 'payer_name': item.payer_name, 'payee_name': item.payee_name,
+        'recipient_type': 'business' if item.payment_type == PLATFORM_BILL_TYPES['business'] else 'society_admin',
+        'business_name': business_payers.get(item.payer_id),
         'due_date': item.due_date, 'paid_date': api_timestamp(item.paid_date),
         'method': item.payment_method,
-        'online_available': current_user.id == item.payer_id and item.status == 'pending' and society_checkout_enabled(item),
+        'online_available': current_user_can_pay(item) and item.status == 'pending' and society_checkout_enabled(item),
     } for item in bills]})
+
+
+@app.route('/api/super-admin/business-bill-recipients')
+@login_required
+def business_bill_recipients():
+    if current_user.role != 'super_admin':
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    businesses = User.query.filter_by(role='business', user_type='business', is_approved=True).order_by(
+        User.business_name, User.full_name, User.id).all()
+    return jsonify({'success': True, 'businesses': [
+        {'id': user.id, 'name': user.business_name or user.full_name, 'owner': user.full_name, 'email': user.email}
+        for user in businesses
+    ]})
 
 
 @app.route('/api/platform-bills/<int:payment_id>/record-payment', methods=['POST'])
@@ -2978,7 +3039,7 @@ def record_platform_payment(payment_id):
     if current_user.role != 'super_admin':
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
     item = db.session.get(Payment, payment_id, with_for_update=True)
-    if not item or item.payment_type != 'platform_fee':
+    if not item or item.payment_type not in PLATFORM_BILL_TYPES.values():
         return jsonify({'success': False, 'message': 'Platform bill not found'}), 404
     method = (request.get_json(silent=True) or {}).get('method')
     if method not in ('bank_transfer', 'cash', 'upi'):
@@ -3062,6 +3123,29 @@ def super_admin_dashboard():
     return render_template('super_admin_dashboard.html')
 
 
+def record_business_membership_event(account, society, society_name, event_type):
+    db.session.add(BusinessMembershipEvent(
+        business_id=account.id, society_id=society.id if society else None,
+        actor_id=current_user.id, business_name=account.business_name or account.full_name,
+        society_name=society_name, event_type=event_type,
+    ))
+
+
+def place_business_in_society(account, society):
+    # Every placement/revocation locks the provider first to serialize writes for this pair.
+    membership = BusinessSociety.query.filter_by(business_id=account.id, society_name=society.name).first()
+    if membership:
+        return membership, False
+    last_event = BusinessMembershipEvent.query.filter_by(
+        business_id=account.id, society_id=society.id
+    ).order_by(BusinessMembershipEvent.created_at.desc(), BusinessMembershipEvent.id.desc()).first()
+    event = 'restored' if last_event and last_event.event_type == 'revoked' else 'assigned'
+    membership = BusinessSociety(business_id=account.id, society_name=society.name)
+    db.session.add(membership)
+    record_business_membership_event(account, society, society.name, event)
+    return membership, True
+
+
 @app.route('/api/super-admin/overview')
 @login_required
 def super_admin_overview():
@@ -3077,6 +3161,28 @@ def super_admin_overview():
     memberships = BusinessSociety.query.join(User, User.id == BusinessSociety.business_id).add_entity(User).order_by(
         BusinessSociety.society_name, User.business_name
     ).all()
+    eligible = User.query.filter_by(role='business', user_type='business', is_approved=True).order_by(
+        User.business_name, User.full_name, User.id
+    ).all()
+    active_ids = {provider.id for provider in eligible}
+    society_names = {society.id: society.name for society in societies}
+    active_pairs = {(membership.business_id, membership.society_name) for membership, _ in memberships}
+    events = BusinessMembershipEvent.query.order_by(
+        BusinessMembershipEvent.created_at.desc(), BusinessMembershipEvent.id.desc()
+    ).limit(100).all()
+    latest_pairs = set()
+    history = []
+    for item in events:
+        pair = (item.business_id, item.society_id)
+        current_society = society_names.get(item.society_id)
+        restorable = bool(item.event_type == 'revoked' and pair not in latest_pairs
+                          and item.business_id in active_ids and current_society
+                          and (item.business_id, current_society) not in active_pairs)
+        latest_pairs.add(pair)
+        history.append({'id': item.id, 'business_id': item.business_id, 'society_id': item.society_id,
+                        'business': item.business_name, 'society': item.society_name,
+                        'event': item.event_type, 'created_at': api_timestamp(item.created_at),
+                        'can_restore': restorable, 'current_society': current_society})
     return jsonify({'success': True,
         'societies': [{'id': item.id, 'name': item.name, 'admin_id': item.admin_id} for item in societies],
         'society_admins': [{'id': item.id, 'name': item.full_name, 'email': item.email, 'phone': item.phone,
@@ -3087,8 +3193,13 @@ def super_admin_overview():
                       'society': item.society_name} for item in accounts],
         'requests': [{'id': item.id, 'name': item.requester_name, 'email': item.requester_email,
                       'society': item.society_name} for item in pending],
-        'memberships': [{'id': item.id, 'business': owner.business_name or owner.full_name,
-                         'society': item.society_name} for item, owner in memberships],
+        'memberships': [{'id': item.id, 'business_id': owner.id,
+                         'business': owner.business_name or owner.full_name,
+                         'society': item.society_name, 'provider_active': bool(owner.is_approved)}
+                        for item, owner in memberships],
+        'active_businesses': [{'id': item.id, 'name': item.business_name or item.full_name,
+                               'email': item.email} for item in eligible],
+        'membership_history': history,
     })
 
 
@@ -3112,15 +3223,37 @@ def super_admin_review_business(request_id):
         societies = Society.query.filter(Society.id.in_(set(ids))).all()
         if len(societies) != len(set(ids)):
             return jsonify({'success': False, 'message': 'One or more societies were not found'}), 404
-        if not account or account.role != 'business' or not account.is_approved:
+        if not account or account.role != 'business' or account.user_type != 'business' or not account.is_approved:
             return jsonify({'success': False, 'message': 'Activate the provider before approving placement'}), 409
         for society in societies:
-            if not business_serves_society(account, society.name):
-                db.session.add(BusinessSociety(business_id=account.id, society_name=society.name))
+            place_business_in_society(account, society)
     approval.status = 'approved' if action == 'approve' else 'rejected'
     db.session.commit()
     log_activity('Business membership reviewed', f'{approval.requester_name} – {approval.society_name}: {approval.status}', current_user)
     return jsonify({'success': True, 'message': 'Business request ' + approval.status})
+
+
+@app.route('/api/super-admin/business-memberships', methods=['POST'])
+@login_required
+def super_admin_assign_business():
+    if current_user.role != 'super_admin':
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    data = request.get_json(silent=True) or {}
+    business_id, society_id = data.get('business_id'), data.get('society_id')
+    if type(business_id) is not int or type(society_id) is not int:
+        return jsonify({'success': False, 'message': 'Select a business and a society'}), 400
+    account = db.session.get(User, business_id, with_for_update=True)
+    if not account or account.role != 'business' or account.user_type != 'business':
+        return jsonify({'success': False, 'message': 'Business provider not found'}), 404
+    if not account.is_approved:
+        return jsonify({'success': False, 'message': 'Enable this provider in Account access before assigning it'}), 409
+    society = db.session.get(Society, society_id)
+    if not society:
+        return jsonify({'success': False, 'message': 'Society not found'}), 404
+    membership, changed = place_business_in_society(account, society)
+    db.session.commit()
+    return jsonify({'success': True, 'membership_id': membership.id,
+                    'message': 'Membership assigned' if changed else 'This business is already assigned to that society'}), (201 if changed else 200)
 
 
 @app.route('/api/super-admin/business-memberships/<int:membership_id>', methods=['DELETE'])
@@ -3131,10 +3264,18 @@ def super_admin_remove_business(membership_id):
     membership = db.session.get(BusinessSociety, membership_id)
     if not membership:
         return jsonify({'success': False, 'message': 'Membership not found'}), 404
-    db.session.delete(membership)
+    account = db.session.get(User, membership.business_id, with_for_update=True)
+    membership = db.session.get(BusinessSociety, membership_id, populate_existing=True)
+    if not account or not membership:
+        return jsonify({'success': False, 'message': 'Membership not found'}), 404
+    society_name = membership.society_name
+    society = Society.query.filter_by(name=society_name).first()
+    record_business_membership_event(account, society, society_name, 'revoked')
+    # Tolerate legacy duplicate entries without leaving behind provider access.
+    BusinessSociety.query.filter_by(business_id=account.id, society_name=society_name).delete()
     db.session.commit()
-    log_activity('Business membership removed', f'Provider access removed for {membership.society_name}', current_user)
-    return jsonify({'success': True, 'message': 'Membership removed'})
+    log_activity('Business membership removed', f'Provider access removed for {society_name}', current_user)
+    return jsonify({'success': True, 'message': 'Membership revoked. You can assign it again from Memberships.'})
 
 
 @app.route('/api/super-admin/accounts/<int:user_id>', methods=['PUT'])
@@ -4337,6 +4478,7 @@ def get_admin_stats():
     
     dues_collected = db.session.query(db.func.sum(Payment.amount)).filter(
         Payment.society_name == society_name,
+        Payment.payment_type.in_(('society_bill', 'maintenance')),
         Payment.status == 'paid'
     ).scalar() or 0
     

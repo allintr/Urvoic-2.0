@@ -785,6 +785,117 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
         bill = admin.get('/api/platform-bills').get_json()['bills'][0]
         self.assertEqual((bill['status'], bill['method']), ('paid', 'bank_transfer'))
 
+    def test_business_platform_billing_is_distinct_private_and_optionally_payable(self):
+        from app import BillAttachment, Notification, PaymentCheckout, prepare_photo
+
+        with app.app_context():
+            operator = User(email='operator-billing@test.com', full_name='Billing operator',
+                user_type='super_admin', role='super_admin', is_approved=True, phone='')
+            peer = User(email='other-business-billing@test.com', full_name='Other business owner',
+                business_name='Other Business', user_type='business', role='business', is_approved=True, phone='')
+            suspended = User(email='inactive-business-billing@test.com', full_name='Suspended business',
+                business_name='Suspended Business', user_type='business', role='business', is_approved=False, phone='')
+            for account in (operator, peer, suspended):
+                account.set_password('pass123')
+            db.session.add_all([operator, peer, suspended])
+            # Legacy fixtures can still have a society name; the business fee must never join that ledger.
+            db.session.get(User, self.ids['biz']).society_name = 'Alpha Society'
+            db.session.commit()
+            suspended_id = suspended.id
+
+        admin, business, peer_business, resident, superclient = [app.test_client() for _ in range(5)]
+        for client, email in ((admin,'admin_a@test.com'), (business,'biz@test.com'),
+                               (peer_business,'other-business-billing@test.com'),
+                               (resident,'res_a@test.com'), (superclient,'admin')):
+            self.assertEqual(self.login_as(client, email).status_code, 200)
+
+        recipient_path = '/api/super-admin/business-bill-recipients'
+        directory = superclient.get(recipient_path).get_json()['businesses']
+        self.assertIn(self.ids['biz'], {item['id'] for item in directory})
+        self.assertNotIn(suspended_id, {item['id'] for item in directory})
+        self.assertEqual(business.get(recipient_path).status_code, 403)
+
+        route = '/api/platform-bills'
+        bill = {'title':'Business software fee','amount':'231.50','due_date':'2027-02-03',
+                'recipient_type':'business','recipient_id':self.ids['biz']}
+        self.assertEqual(business.post(route,json=bill).status_code,403)
+        self.assertEqual(admin.post(route,json=bill).status_code,403)
+        self.assertEqual(superclient.post(route,json={**bill,'recipient_type':'unknown'}).status_code,400)
+        self.assertEqual(superclient.post(route,json={**bill,'recipient_id':self.ids['admin_a']}).status_code,404)
+        self.assertEqual(superclient.post(route,json={**bill,'recipient_id':suspended_id}).status_code,404)
+        self.assertEqual(superclient.post(route,json={**bill,'amount':True}).status_code,400)
+        self.assertEqual(superclient.post(route,json={**bill,'amount':'10.003'}).status_code,400)
+        society_bill = superclient.post(route,json={**bill,'title':'Society software fee','recipient_type':'society_admin','recipient_id':self.ids['admin_a']})
+        self.assertEqual(society_bill.status_code,201)
+        society_id=society_bill.get_json()['payment_id']
+        issued = superclient.post(route,json=bill)
+        self.assertEqual(issued.status_code,201)
+        payment_id=issued.get_json()['payment_id']
+        business_rows=business.get(route).get_json()['bills']
+        self.assertEqual([(row['id'],row['recipient_type'],row['online_available']) for row in business_rows],[(payment_id,'business',False)])
+        self.assertEqual(peer_business.get(route).get_json()['bills'],[])
+        self.assertEqual([row['id'] for row in admin.get(route).get_json()['bills']],[society_id])
+        self.assertEqual(resident.get(route).status_code,403)
+        self.assertEqual({row['id'] for row in superclient.get(route).get_json()['bills']},{society_id,payment_id})
+
+        with app.app_context():
+            saved=db.session.get(Payment,payment_id)
+            self.assertEqual((saved.payment_type,saved.society_name),('business_platform_fee',None))
+            alert=Notification.query.filter_by(user_id=self.ids['biz'],related_id=payment_id).one()
+            self.assertEqual(alert.notification_type,'business_platform_bill')
+            encoded=BytesIO()
+            Image.new('RGB',(24,24)).save(encoded,format='PNG')
+            photo='data:image/png;base64,'+base64.b64encode(encoded.getvalue()).decode()
+            attached=BillAttachment(photo=prepare_photo(photo))
+            db.session.add(attached)
+            db.session.flush()
+            saved.attachment_id=attached.id
+            db.session.commit()
+        photo_path=f'/api/payments/{payment_id}/photo'
+        self.assertEqual(business.get(photo_path).status_code,200)
+        self.assertEqual(peer_business.get(photo_path).status_code,404)
+        self.assertEqual(admin.get(photo_path).status_code,404)
+        self.assertEqual(resident.get(photo_path).status_code,404)
+        for path in ('/api/admin/payments/mark-paid','/api/admin/payments/send-reminder'):
+            self.assertEqual(admin.post(path,json={'payment_id':payment_id}).status_code,404)
+        self.assertEqual(business.get('/api/payments').status_code,403)
+
+        endpoint=f'{route}/{payment_id}/record-payment'
+        self.assertEqual(business.post(endpoint,json={'method':'cash'}).status_code,403)
+        self.assertEqual(superclient.post(endpoint,json={'method':'razorpay'}).status_code,400)
+        self.assertEqual(superclient.post(endpoint,json={'method':'upi'}).status_code,200)
+        self.assertEqual(superclient.post(endpoint,json={'method':'cash'}).status_code,200)
+        recorded=business.get(route).get_json()['bills'][0]
+        self.assertEqual((recorded['status'],recorded['method']),('paid','upi'))
+        self.assertEqual(admin.get('/api/admin/stats').get_json()['dues_collected'],0)
+
+        gateway_payment_id=superclient.post(route,json={**bill,'title':'Gateway fixture'}).get_json()['payment_id']
+        pay=f'/api/payments/{gateway_payment_id}/pay'
+        verify=f'/api/payments/{gateway_payment_id}/verify'
+        self.assertEqual(business.post(pay).status_code,409)
+        with patch.dict(os.environ,{'RAZORPAY_KEY_ID':'fixture_key','RAZORPAY_KEY_SECRET':'fixture_secret','RAZORPAY_PLATFORM_ENABLED':'true'}):
+            self.assertEqual(peer_business.post(pay).status_code,404)
+            self.assertEqual(peer_business.post(verify,json={}).status_code,404)
+            self.assertEqual(admin.post(pay).status_code,404)
+            self.assertEqual(business.post(f'/api/payments/{society_id}/pay').status_code,404)
+            ch=business.get(route).get_json()['bills'][0]
+            self.assertTrue(ch['online_available'])
+            with patch('app.razorpay_request',return_value={'id':'order_test_business'}) as mock_gateway:
+                for _ in range(2):
+                    self.assertEqual(business.post(pay).get_json()['amount'],23150)
+                self.assertEqual(mock_gateway.call_count,1)
+            self.assertEqual(superclient.post(f'{route}/{gateway_payment_id}/record-payment',json={'method':'cash'}).status_code,409)
+            self.assertEqual(business.post(verify,json={'razorpay_payment_id':'pay_Fixture123','razorpay_signature':'invalid'}).status_code,400)
+            signature=hmac.new(b'fixture_secret',b'order_test_business|pay_Fixture123',hashlib.sha256).hexdigest()
+            with patch('app.razorpay_request',return_value={'id':'pay_Fixture123','order_id':'order_test_business',
+                       'amount':23150,'currency':'INR','status':'captured','amount_refunded':0}):
+                for _ in range(2):
+                    self.assertEqual(business.post(verify,json={'razorpay_payment_id':'pay_Fixture123',
+                        'razorpay_signature':signature}).status_code,200)
+        with app.app_context():
+            self.assertEqual(db.session.get(PaymentCheckout,gateway_payment_id).gateway_payment_id,'pay_Fixture123')
+            self.assertEqual(db.session.get(Payment,gateway_payment_id).status,'paid')
+
     def test_profile_photo_can_be_changed_removed_and_chat_avatar_updates(self):
         resident = app.test_client()
         self.login_as(resident, 'res_a@test.com')
@@ -853,6 +964,66 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
             self.assertEqual(resident.delete('/api/profile/photo').status_code, 200)
             storage.delete_object.assert_called_once_with(Bucket=bucket, Key=key)
             self.assertEqual(resident.get('/api/profile/photo').status_code, 404)
+
+    def test_super_admin_can_reassign_revoked_business_from_memberships(self):
+        with app.app_context():
+            operator = User(email='platform@example.test', full_name='Platform QA', phone='',
+                            user_type='super_admin', role='super_admin', is_approved=True)
+            operator.set_password('local-operator-password')
+            db.session.add(operator)
+            db.session.commit()
+            alpha_id = Society.query.filter_by(name='Alpha Society').one().id
+            beta_id = Society.query.filter_by(name='Beta Society').one().id
+            legacy = BusinessSociety.query.filter_by(business_id=self.ids['biz'], society_name='Alpha Society').one()
+            db.session.delete(legacy)  # Replicate a revocation from the old build: no history and no pending request.
+            db.session.commit()
+
+        platform, business, ordinary_admin = [app.test_client() for _ in range(3)]
+        self.assertEqual(self.login_as(platform, 'admin', 'local-operator-password').status_code, 200)
+        self.assertEqual(self.login_as(business, 'biz@test.com').status_code, 200)
+        self.assertEqual(self.login_as(ordinary_admin, 'admin_a@test.com').status_code, 200)
+        path = '/api/super-admin/business-memberships'
+        provider = self.ids['biz']
+        payload = {'business_id': provider, 'society_id': alpha_id}
+        self.assertEqual(ordinary_admin.post(path, json=payload).status_code, 403)
+        self.assertEqual(business.post(path, json=payload).status_code, 403)
+        self.assertEqual(platform.post(path, json={**payload, 'business_id': self.ids['res_a']}).status_code, 404)
+        self.assertEqual(platform.post(path, json={**payload, 'society_id': 999999}).status_code, 404)
+        self.assertEqual(platform.post(path, json={**payload, 'society_id': True}).status_code, 400)
+
+        overview = platform.get('/api/super-admin/overview').get_json()
+        self.assertFalse(overview['requests'])
+        self.assertFalse(overview['membership_history'])
+        self.assertIn(provider, {item['id'] for item in overview['active_businesses']})
+        first = platform.post(path, json=payload)
+        self.assertEqual(first.status_code, 201)
+        membership_id = first.get_json()['membership_id']
+        repeat = platform.post(path, json=payload)
+        self.assertEqual((repeat.status_code, repeat.get_json()['membership_id']), (200, membership_id))
+        self.assertEqual(platform.post(path, json={**payload, 'society_id': beta_id}).status_code, 201)
+        self.assertEqual(platform.delete(f'{path}/{membership_id}').status_code, 200)
+        self.assertEqual(platform.delete(f'{path}/{membership_id}').status_code, 404)
+        self.assertEqual([item['society_name'] for item in business.get('/api/business/societies').get_json()['societies']],
+                         ['Beta Society'])
+        overview = platform.get('/api/super-admin/overview').get_json()
+        revoked = next(item for item in overview['membership_history'] if item['event'] == 'revoked')
+        self.assertEqual((revoked['business_id'], revoked['society_id'], revoked['can_restore']),
+                         (provider, alpha_id, True))
+
+        self.assertEqual(platform.put(f'/api/super-admin/accounts/{provider}', json={'active': False}).status_code, 200)
+        self.assertEqual(platform.post(path, json=payload).status_code, 409)
+        hidden = platform.get('/api/super-admin/overview').get_json()
+        self.assertNotIn(provider, {item['id'] for item in hidden['active_businesses']})
+        self.assertFalse(next(item for item in hidden['membership_history'] if item['id'] == revoked['id'])['can_restore'])
+        self.assertEqual(platform.put(f'/api/super-admin/accounts/{provider}', json={'active': True}).status_code, 200)
+
+        self.assertEqual(platform.post(path, json=payload).status_code, 201)
+        overview = platform.get('/api/super-admin/overview').get_json()
+        self.assertEqual({item['society'] for item in overview['memberships'] if item['business_id'] == provider},
+                         {'Alpha Society', 'Beta Society'})
+        events = [item['event'] for item in overview['membership_history'] if item['society_id'] == alpha_id]
+        self.assertEqual(events, ['restored', 'revoked', 'assigned'])
+        self.assertFalse(any(item['can_restore'] for item in overview['membership_history']))
 
     def test_business_membership_is_managed_by_super_admin(self):
         business = app.test_client()

@@ -9,7 +9,7 @@
     <link rel="stylesheet" href="/static/workspace.css">
     <link rel="stylesheet" href="/static/urvoic-dialog.css?v=1">
     <script src="/static/urvoic-dialog.js?v=1" defer></script>
-    <script src="/static/platform-admin.js?v=dialog-1" defer></script>
+    <script src="/static/platform-admin.js?v=business-billing-1" defer></script>
 </head>
 <body class="platform-workspace">
 <header class="platform-header">
@@ -31,12 +31,26 @@
     <p id="platform-status" role="status">Loading platform data…</p>
 
     <section id="requests"><h2>Business requests</h2><div id="platform-requests"></div></section>
-    <section id="memberships"><h2>Approved memberships</h2><div id="platform-memberships"></div></section>
+    <section id="memberships">
+        <h2>Business memberships</h2>
+        <p>Assign or reassign any active business to a society without waiting for a new request.</p>
+        <form id="platform-membership-form" class="platform-bill-form">
+            <label>Active business<select id="platform-membership-business" name="business_id" required></select></label>
+            <label>Society<select id="platform-membership-society" name="society_id" required></select></label>
+            <button type="submit">Assign membership</button>
+        </form>
+        <p id="platform-assign-status" role="status"></p>
+        <h3>Approved memberships</h3><div id="platform-memberships"></div>
+        <h3>Recent membership history</h3><div id="platform-membership-history"></div>
+    </section>
     <section id="societies"><h2>Societies and admins</h2><div id="platform-societies"></div></section>
     <section id="billing">
         <h2>Platform billing</h2>
+        <p>Send account charges to a society admin or an active business, and record payments already received.</p>
         <form id="platform-bill-form" class="platform-bill-form">
-            <label>Society admin<select id="platform-bill-admin" name="recipient_id" required></select></label>
+            <label>Bill recipient type<select id="platform-bill-type" name="recipient_type"><option value="society_admin">Society admin</option><option value="business">Business</option></select></label>
+            <label id="platform-bill-admin-field">Society admin<select id="platform-bill-admin" name="recipient_id" required></select></label>
+            <label id="platform-bill-business-field" hidden>Business account<select id="platform-bill-business" name="recipient_id" required disabled><option value="">Select a business</option></select></label>
             <label>Bill title<input name="title" maxlength="150" required></label>
             <label>Amount (INR)<input name="amount" type="number" min="0.01" step="0.01" required></label>
             <label>Due date<input type="date" name="due_date" required></label>

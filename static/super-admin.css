@@ -51,3 +51,5 @@ select, textarea { box-sizing: border-box; font: inherit; color: inherit; backgr
     .platform-bill-form { grid-template-columns: minmax(0, 1fr); }
     section { padding: 14px; }
 }
+
+.platform-bill-form label[hidden] { display: none; }
