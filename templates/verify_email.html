@@ -5,14 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="referrer" content="no-referrer">
     <title>Verify your email | Urvoic</title>
-    <link rel="icon" href="/static/urvoic-mark.png">
+    {% include '_brand_head.html' %}
     <link rel="stylesheet" href="/static/style.css?v=auth-email-1">
     <link rel="stylesheet" href="/static/workspace.css">
     <script src="/static/verify-email.js?v=1" defer></script>
 </head>
 <body class="public-site verification-page">
     <main class="verification-card">
-        <img src="/static/urvoic-mark.png" alt="Urvoic" width="40" height="40">
+        {% include '_wordmark.html' %}
         {% if state == 'confirm' %}
             <h1>Verify your email</h1>
             <p id="verification-page-status">Select the button below to confirm your email address for Urvoic.</p>

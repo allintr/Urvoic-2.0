@@ -17,7 +17,7 @@
     <script src="/static/resident_dashboard.js?v=visit-history-1" defer></script>
     <link rel="stylesheet" href="/static/dashboard-interactions.css?v=notice-layout-1">
     <script src="/static/dashboard-interactions.js?v=urvoic-rating-once-1" defer></script>
-    <link rel="icon" href="/static/urvoic-mark.png">
+    {% include '_brand_head.html' %}
     <link rel="stylesheet" href="/static/workspace.css">
     <link rel="stylesheet" href="/static/resident-workspace.css?v=visit-history-1">
     <link rel="stylesheet" href="/static/authenticated-workspace.css?v=1">
@@ -33,7 +33,7 @@
 {% if demo_role %}{% include '_demo_workspace_toolbar.html' %}{% endif %}
 
 <nav class="sidebar-nav" id="sidebar-nav" aria-label="Workspace navigation">
-    <div class="workspace-brand"><img src="/static/urvoic-mark.png" alt="" width="38" height="38"><span>Urvoic<small>Resident</small></span></div>
+    <div class="workspace-brand">{% include '_wordmark.html' %}<small class="workspace-brand-role">Resident</small></div>
     <div class="sidebar-profile">
         <div class="profile-pic-placeholder">{{ user.full_name[0].upper() }}</div>
         <h4 class="profile-name">{{ user.full_name }}</h4>
@@ -85,8 +85,7 @@
   <header class="site-header">
     <div class="header-inner">
       <a class="brand" onclick="showDashboardPage()" style="text-decoration:none;">
-        <img src="/static/urvoic-mark.png" alt="Urvoic Logo" class="brand-image" />
-        <span class="brand-name">Urvoic</span>
+        {% include '_wordmark.html' %}
       </a>
       <span class="workspace-location"><i data-lucide="building-2" aria-hidden="true"></i>{{ user.society_name or "Business workspace" }}</span>
       <div class="header-actions">

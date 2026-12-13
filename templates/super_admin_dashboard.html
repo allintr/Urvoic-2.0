@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Super Admin | Urvoic</title>
-    <link rel="icon" href="/static/urvoic-mark.png">
+    {% include '_brand_head.html' %}
     <link rel="stylesheet" href="/static/super-admin.css?v=urvoic-feedback-1">
     <link rel="stylesheet" href="/static/workspace.css">
     <link rel="stylesheet" href="/static/urvoic-dialog.css?v=1">
@@ -13,7 +13,7 @@
 </head>
 <body class="platform-workspace">
 <header class="platform-header">
-    <a href="/dashboard/super-admin"><img src="/static/urvoic-mark.png" alt="">Urvoic</a>
+    <a href="/dashboard/super-admin">{% include '_wordmark.html' %}</a>
     <button id="platform-sign-out" type="button">Sign out</button>
 </header>
     <nav aria-label="Administration sections">

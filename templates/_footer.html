@@ -1,11 +1,10 @@
-<link rel="stylesheet" href="/static/footer.css?v=1">
+<link rel="stylesheet" href="/static/footer.css?v=mobile-2">
 <footer class="urv-footer" aria-label="Urvoic information">
     <div class="urv-footer__inner">
         <div class="urv-footer__grid">
             <div class="urv-footer__brand">
                 <div class="urv-footer__wordmark">
-                    <img src="/static/urvoic-mark.svg" alt="" width="38" height="38">
-                    <span>Urvoic</span>
+                    {% include '_wordmark.html' %}
                 </div>
                 {% if public_footer %}
                 <p>Society management, from the gate to your home.</p>
@@ -14,19 +13,16 @@
 
             <nav class="urv-footer__nav" aria-label="Footer">
                 <div class="urv-footer__section">
-                    <h2>Company</h2>
+                    <h2>Explore</h2>
                     <ul>
                         <li><button type="button" onclick="navigateToInfo('about')">About us</button></li>
                         <li><button type="button" onclick="navigateToInfo('contact')">Contact</button></li>
-                    </ul>
-                </div>
-                <div class="urv-footer__section">
-                    <h2>Community</h2>
-                    <ul>
                         <li><button type="button" onclick="navigateToInfo('help')">Help centre</button></li>
                         {% if public_footer %}
-                        <li><button type="button" onclick="navigateToLogin('signup', 'resident')">Sign up</button></li>
-                        <li><button type="button" onclick="navigateToLogin('signin', 'resident')">Sign in</button></li>
+                        <li class="urv-footer__account">
+                            <button type="button" onclick="navigateToLogin('signup', 'resident')">Sign up</button>
+                            <button type="button" onclick="navigateToLogin('signin', 'resident')">Sign in</button>
+                        </li>
                         {% endif %}
                     </ul>
                 </div>
