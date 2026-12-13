@@ -209,6 +209,32 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
     def login_as(self, client, email, password="pass123"):
         return client.post("/api/login", json={"email": email, "password": password})
 
+    def test_society_admin_can_create_and_assign_maintenance_from_own_workspace(self):
+        admin, other, resident, provider = (app.test_client() for _ in range(4))
+        for client, address in ((admin, 'admin_a@test.com'), (other, 'res_b@test.com'),
+                                (resident, 'res_a@test.com'), (provider, 'biz@test.com')):
+            self.assertEqual(self.login_as(client, address).status_code, 200)
+        view = admin.get('/dashboard/admin').get_data(as_text=True)
+        self.assertIn('id="admin-maintenance-compose"', view)
+        self.assertIn('id="create-from-assign-work-btn"', view)
+        self.assertNotIn('id="admin-maintenance-compose"', resident.get('/dashboard/resident').get_data(as_text=True))
+        payload = dict(title='Repair main gate', description='Common entrance', request_type='public', is_public=True)
+        self.assertEqual(provider.post('/api/maintenance-requests', json=payload).status_code, 403)
+        response = admin.post('/api/maintenance-requests', json={**payload, 'society_name': 'Beta Society'})
+        self.assertEqual(response.status_code, 200)
+        request_id = response.get_json()['request_id']
+        pending = admin.get('/api/maintenance-requests?type=public&status=pending').get_json()['requests']
+        row = next(item for item in pending if item['id'] == request_id)
+        self.assertEqual(row['society_name'], 'Alpha Society')
+        self.assertIsNone(row['assigned_business_id'])
+        self.assertNotIn(request_id, {item['id'] for item in other.get('/api/maintenance-requests').get_json()['requests']})
+        self.assertIn(request_id, {item['id'] for item in resident.get('/api/maintenance-requests').get_json()['requests']})
+        path = f'/api/maintenance-requests/{request_id}/assign'
+        self.assertEqual(resident.post(path, json={'business_id': self.ids['biz']}).status_code, 403)
+        self.assertNotIn(request_id, {item['id'] for item in provider.get('/api/business/bookings').get_json()['bookings']})
+        self.assertEqual(admin.post(path, json={'business_id': self.ids['biz']}).status_code, 200)
+        self.assertIn(request_id, {item['id'] for item in provider.get('/api/business/bookings').get_json()['bookings']})
+
     def test_previously_dead_routes_are_registered(self):
         client = app.test_client()
         for path in ["/demo_resident", "/demo_admin", "/demo_guard", "/demo_business"]:

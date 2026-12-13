@@ -506,25 +506,40 @@ async function adminRequest(url, options) {
     if (!response.ok || !data.success) throw new Error(data.message);
     return data;
 }
-async function openAssignWorkModal(serviceName, businessId) {
+async function openAssignWorkModal(serviceName, businessId, preselectedId = null) {
     if (!assignWorkModal || !Number.isInteger(businessId)) return;
     const select = document.getElementById('assign-work-request');
     const status = document.getElementById('assign-work-status');
     const save = document.getElementById('save-assign-work-btn');
+    const create = document.getElementById('create-from-assign-work-btn');
     document.getElementById('assign-work-service-name').textContent = serviceName;
     assignWorkModal.dataset.businessId = String(businessId);
     assignWorkModal.classList.add('active');
     select.replaceChildren(new Option('Choose a request', ''));
     save.disabled = true;
+    create.hidden = true;
     status.textContent = 'Loading open maintenance requests…';
     try {
         const data = await adminRequest('/api/maintenance-requests?type=public&status=pending');
         if (assignWorkModal.dataset.businessId !== String(businessId)) return;
         const tasks = data.requests.filter(item => !item.assigned_business_id);
         for (const item of tasks) select.add(new Option(item.title, String(item.id)));
-        status.textContent = tasks.length ? '' : 'No unassigned public requests are waiting for a provider.';
-    } catch (error) { status.textContent = error.message || 'Unable to load maintenance requests.'; }
+        create.hidden = false;
+        if (preselectedId && tasks.some(item => item.id === preselectedId)) {
+            select.value = String(preselectedId);
+            save.disabled = false;
+            status.textContent = 'Request created. Choose Assign to send it to this provider.';
+            select.focus();
+        } else {
+            status.textContent = tasks.length ? '' : 'No open, unassigned society requests. Create one here to continue.';
+        }
+    } catch (error) {
+        if (assignWorkModal.dataset.businessId === String(businessId)) {
+            status.textContent = error.message || 'Unable to load maintenance requests.';
+        }
+    }
 }
+
 if (assignWorkModal) {
     const select = document.getElementById('assign-work-request');
     const save = document.getElementById('save-assign-work-btn');
@@ -541,6 +556,14 @@ if (assignWorkModal) {
             showToast('Maintenance request assigned.', 'success');
             loadMaintenanceRequests();
         } catch (error) { status.textContent = error.message || 'Could not assign the request.'; save.disabled = false; }
+    });
+    document.getElementById('create-from-assign-work-btn').addEventListener('click', () => {
+        const businessId = Number(assignWorkModal.dataset.businessId);
+        const name = document.getElementById('assign-work-service-name').textContent;
+        if (!businessId) return;
+        assignWorkModal.classList.remove('active');
+        delete assignWorkModal.dataset.businessId;
+        openAdminMaintenanceComposer({businessId, name});
     });
     document.getElementById('cancel-assign-work-btn').addEventListener('click', () => {
         assignWorkModal.classList.remove('active');
@@ -1018,6 +1041,71 @@ async function deleteAnnouncement(id) {
         })
         .catch(err => showToast('Error deleting announcement', 'error'));
 }
+const maintenanceComposer = document.getElementById('admin-maintenance-compose');
+const maintenanceComposerOpen = document.getElementById('open-admin-maintenance-compose');
+const maintenanceComposerCancel = document.getElementById('cancel-admin-maintenance-compose');
+const maintenanceComposerStatus = document.getElementById('admin-maintenance-create-status');
+const maintenanceComposerScope = document.getElementById('admin-maintenance-scope');
+const maintenanceComposerSubmit = maintenanceComposer.querySelector('button[type="submit"]');
+const maintenanceDefaultScope = maintenanceComposerScope.textContent;
+let maintenanceTargetProvider = null;
+
+function openAdminMaintenanceComposer(provider = null) {
+    if (maintenanceComposerSubmit.disabled) return;
+    showMaintenancePage();
+    maintenanceTargetProvider = provider;
+    maintenanceComposerScope.textContent = maintenanceDefaultScope + (provider
+        ? ' After saving, you can review the assignment to ' + provider.name + '.' : '');
+    maintenanceComposer.hidden = false;
+    maintenanceComposerOpen.setAttribute('aria-expanded', 'true');
+    maintenanceComposerStatus.textContent = '';
+    maintenanceComposer.elements.title.focus();
+}
+function closeAdminMaintenanceComposer() {
+    maintenanceComposer.hidden = true;
+    maintenanceComposer.reset();
+    maintenanceComposerOpen.setAttribute('aria-expanded', 'false');
+    maintenanceComposerStatus.textContent = '';
+    maintenanceTargetProvider = null;
+    maintenanceComposerOpen.focus();
+}
+maintenanceComposerOpen.addEventListener('click', () => openAdminMaintenanceComposer());
+maintenanceComposerCancel.addEventListener('click', () => {
+    const provider = maintenanceTargetProvider;
+    closeAdminMaintenanceComposer();
+    if (provider) openAssignWorkModal(provider.name, provider.businessId);
+});
+maintenanceComposer.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (maintenanceComposerSubmit.disabled) return;
+    const title = maintenanceComposer.elements.title.value.trim();
+    const description = maintenanceComposer.elements.description.value.trim();
+    if (!title || !description) {
+        maintenanceComposerStatus.textContent = 'Enter a work title and describe what needs to be done.';
+        maintenanceComposer.elements[title ? 'description' : 'title'].focus();
+        return;
+    }
+    const provider = maintenanceTargetProvider;
+    maintenanceComposerSubmit.disabled = true;
+    maintenanceComposerCancel.disabled = true;
+    maintenanceComposerStatus.textContent = 'Saving the request…';
+    try {
+        const data = await adminRequest('/api/maintenance-requests', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({title, description, request_type: 'public', is_public: true})
+        });
+        closeAdminMaintenanceComposer();
+        showToast('Maintenance request created.', 'success');
+        showMaintenancePage();
+        if (provider) await openAssignWorkModal(provider.name, provider.businessId, data.request_id);
+    } catch (error) {
+        maintenanceComposerStatus.textContent = error.message || 'Could not save the request. Try again.';
+    } finally {
+        maintenanceComposerSubmit.disabled = false;
+        maintenanceComposerCancel.disabled = false;
+    }
+});
+
 function showMaintenancePage(filterName = 'pending') { 
     navigateToView('maintenance-view');
     const filterToggle = document.getElementById('maintenance-filter-toggle');

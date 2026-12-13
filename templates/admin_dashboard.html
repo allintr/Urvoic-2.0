@@ -5,13 +5,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ user.society_name or "Society" }} | Urvoic</title>
-    <link rel="stylesheet" href="/static/admin_dashboard.css?v=workspace-1">
+    <link rel="stylesheet" href="/static/admin_dashboard.css?v=create-maintenance-1">
     <script src="/static/workspace-icons.js?v=1" defer></script>
     <script src="/static/vendor/socket.io-4.8.1.min.js" defer></script>
     <script src="/static/urvoic-chat.js?v=1" defer></script>
     <link rel="stylesheet" href="/static/urvoic-dialog.css?v=1">
     <script src="/static/urvoic-dialog.js?v=1" defer></script>
-    <script src="/static/admin_dashboard.js?v=dialog-1" defer></script>
+    <script src="/static/admin_dashboard.js?v=create-maintenance-1" defer></script>
     <link rel="stylesheet" href="/static/dashboard-interactions.css?v=notice-layout-1">
     <script src="/static/dashboard-interactions.js?v=notice-layout-1" defer></script>
     <link rel="icon" href="/static/urvoic-mark.png">
@@ -209,8 +209,20 @@
             <div class="page-header">
                 <button class="icon-btn" onclick="showAdminDashboardPage()"><i data-lucide="arrow-left"></i></button>
                 <div class="page-header-icon" style="background-color: var(--brand); color: white;"><i data-lucide="wrench"></i></div>
-                <div><h1 class="page-title">Maintenance</h1><p class="page-subtitle">Manage all resident complaints</p></div>
+                <div><h1 class="page-title">Maintenance</h1><p class="page-subtitle">Create and assign society work, and track resident requests</p></div>
             </div>
+            <section class="page-card admin-compose" aria-labelledby="admin-maintenance-create-title">
+                <h2 id="admin-maintenance-create-title">New maintenance request</h2>
+                <p>Log work for common areas or society facilities without switching to Resident view.</p>
+                <button type="button" class="btn-primary" id="open-admin-maintenance-compose" aria-controls="admin-maintenance-compose" aria-expanded="false">Create request</button>
+                <form id="admin-maintenance-compose" hidden>
+                    <p id="admin-maintenance-scope">This request will be visible to residents in your society. Do not include private resident details.</p>
+                    <div class="form-group"><label for="admin-maintenance-title">Work title</label><input id="admin-maintenance-title" name="title" class="form-input" maxlength="150" required placeholder="e.g. Repair the main gate"></div>
+                    <div class="form-group"><label for="admin-maintenance-description">What needs to be done?</label><textarea id="admin-maintenance-description" name="description" class="form-input" rows="4" maxlength="2000" required placeholder="Include the location and what needs attention"></textarea></div>
+                    <p id="admin-maintenance-create-status" role="status"></p>
+                    <div class="form-button-row"><button type="submit" class="form-submit-btn">Save request</button><button type="button" id="cancel-admin-maintenance-compose" class="btn-cancel">Cancel</button></div>
+                </form>
+            </section>
             <div class="page-card admin-maintenance">
               <div class="admin-record-toolbar"><h2>Maintenance queue</h2><div class="filter-toggle" id="maintenance-filter-toggle">
                 <button class="filter-btn active" data-filter="pending">Pending <span class="count-badge" id="maint-pending-count"></span></button>
@@ -368,10 +380,11 @@
         <div class="form-button-row"><button class="form-submit-btn" id="save-paid-btn">Confirm</button><button class="btn-cancel" id="cancel-paid-btn">Cancel</button></div>
     </div>
 </div>
-<div id="assign-work-modal" class="modal-overlay">
+<div id="assign-work-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="assign-work-heading">
     <div class="modal-content">
-        <h3>Assign Work</h3>
+        <h3 id="assign-work-heading">Assign Work</h3>
         <p>Assign an open society maintenance request to <strong id="assign-work-service-name">Service</strong>.</p><div class="form-group"><label for="assign-work-request">Maintenance request</label><select id="assign-work-request" class="form-input"><option value="">Choose a request</option></select></div><p id="assign-work-status" role="status"></p>
+        <button type="button" class="btn-primary" id="create-from-assign-work-btn" hidden>Create a maintenance request</button>
         <div class="form-button-row"><button class="form-submit-btn" id="save-assign-work-btn">Assign</button><button class="btn-cancel" id="cancel-assign-work-btn">Cancel</button></div>
     </div>
 </div>
