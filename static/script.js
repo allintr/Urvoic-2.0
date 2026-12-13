@@ -23,10 +23,10 @@ const pageData = {
                     <textarea class="form-input" rows="4" name="message" placeholder="How can we help?" required></textarea>
                     <button type="submit" class="form-submit-btn">Send Message</button>
                   </form>
-                  <p style="margin-top:15px;"><a onclick="navigateToInfo('contact')" style="color:var(--brand);cursor:pointer;font-weight:600;">Or email us directly at urvoiccontact@gmail.com or call +91 8750416383</a></p>
                   <div style="margin-top:20px;">
-                    <strong>Email:</strong> urvoiccontact@gmail.com<br>
-                    <strong>Phone:</strong> +91 8750416383
+                    <strong>Email:</strong> <a href="mailto:urvoiccontact@gmail.com">urvoiccontact@gmail.com</a><br>
+                    <strong>Phone:</strong> <a href="tel:+918750416383">+91 87504 16383</a><br>
+                    <strong>Alternate phone:</strong> <a href="tel:+918160697234">+91 81606 97234</a>
                   </div>`
   },
   help: {

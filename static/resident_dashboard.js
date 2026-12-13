@@ -357,7 +357,8 @@ const pageData = {
                   </form>
                   <div style="margin-top:20px;">
                     <strong>Email:</strong> <a href="mailto:urvoiccontact@gmail.com">urvoiccontact@gmail.com</a><br>
-                    <strong>Phone:</strong> <a href="tel:+918750416383">+91 8750416383</a>
+                    <strong>Phone:</strong> <a href="tel:+918750416383">+91 87504 16383</a><br>
+                    <strong>Alternate phone:</strong> <a href="tel:+918160697234">+91 81606 97234</a>
                   </div>`
     },
     help: {
