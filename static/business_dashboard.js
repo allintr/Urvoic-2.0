@@ -33,6 +33,7 @@ function initBackButtonHandling() {
                 window.history.pushState({ view: 'dashboard-view' }, '', window.location.pathname);
             } else {
                 navigateToViewBusiness(event.state.view, false);
+                loadPageData(event.state.view.replace(/-view$/, ''));
             }
         } else {
             showLogoutConfirmation();
@@ -82,11 +83,9 @@ document.addEventListener('DOMContentLoaded', () => {
     initViewSwitcher();
     initSidebar();
     
-    initRating('urvoic-rating');
+    initRating();
     initProfileEdit();
     initBookingTabs();
-    initBookingActions();
-    initBookingModal();
     initScheduleModal();
     initRatingFilters();
     initCalendarToggles();
@@ -94,8 +93,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     initLogout();
 
-    initBusinessNotifications();
-    initBusinessRating();
     initBackButtonHandling();
     initHomeLinkNav();
     loadBusinessDashboard();
@@ -191,6 +188,7 @@ function showPage(pageId, infoKey = null, tabId = null) {
         view.classList.add('active-view');
         window.scrollTo(0,0);
         
+        navigateToViewBusiness(pageId + '-view');
         loadPageData(pageId);
         
         // Handle info page content (for footer links)
@@ -232,7 +230,7 @@ function showPage(pageId, infoKey = null, tabId = null) {
 function loadPageData(pageId) {
     switch(pageId) {
         case 'dashboard':
-            loadBusinessDashboardData();
+            loadBusinessDashboard();
             break;
         case 'bookings':
             loadBusinessBookings();
@@ -245,6 +243,7 @@ function loadPageData(pageId) {
             break;
         case 'profile':
             loadMyProfileData();
+            loadBusinessReviews();
             break;
     }
 }
@@ -342,8 +341,8 @@ function displayBusinessBookings(bookings) {
                         <div class="member-detail" style="font-size:11px;color:#888;">${escapeHtml(b.description || '')}</div>
                     </div>
                     <div class="booking-actions-inline">
-                        <button class="btn-sm btn-accept" data-title="${escapeHtml(b.title)}" onclick="openScheduleModal(${Number(b.id)}, this.dataset.title)"><i data-lucide="check"></i></button>
-                        <button class="btn-sm btn-decline" onclick="declineBooking(${Number(b.id)})"><i data-lucide="x"></i></button>
+                        <button class="btn-sm btn-accept" data-title="${escapeHtml(b.title)}" onclick="openScheduleModal(${Number(b.id)}, this.dataset.title)">Schedule</button>
+                        <button class="btn-sm btn-decline" onclick="declineBooking(${Number(b.id)}, this)">Decline</button>
                     </div>
                 </div>
             `}).join('');
@@ -366,7 +365,7 @@ function displayBusinessBookings(bookings) {
                         <div class="member-detail">Flat ${escapeHtml(b.flat_number || 'N/A')} • ${escapeHtml(scheduleDate)} ${escapeHtml(scheduleTime)}</div>
                     </div>
                     <div class="booking-actions-inline">
-                        <button class="btn-sm btn-complete" onclick="completeBooking(${Number(b.id)})"><i data-lucide="check-check"></i> Done</button>
+                        <button class="btn-sm btn-complete" onclick="completeBooking(${Number(b.id)}, this)">Complete</button>
                     </div>
                 </div>
             `}).join('');
@@ -400,7 +399,7 @@ function displayBusinessBookings(bookings) {
     }
     
     if (todayScheduleList) {
-        const today = new Date().toISOString().split('T')[0];
+        const today = todayInIndia().toISOString().slice(0, 10);
         const todayBookings = upcoming.filter(b => b.scheduled_date === today);
         
         if (todayBookings.length === 0) {
@@ -432,8 +431,8 @@ function openScheduleModal(bookingId, bookingTitle) {
         modalTitle.textContent = `Schedule: ${bookingTitle}`;
     }
     
-    const today = new Date().toISOString().split('T')[0];
-    if (dateInput) dateInput.value = today;
+    const today = todayInIndia().toISOString().slice(0, 10);
+    if (dateInput) { dateInput.value = today; dateInput.min = today; }
     if (timeInput) timeInput.value = '10:00';
     
     if (modal) {
@@ -461,11 +460,14 @@ function confirmScheduleBooking() {
     const scheduledDate = dateInput ? dateInput.value : '';
     const scheduledTime = timeInput ? timeInput.value : '';
     
-    if (!scheduledDate) {
-        showToast('Please select a date', 'error');
+    if (!scheduledDate || !scheduledTime || scheduledDate < todayInIndia().toISOString().slice(0, 10)) {
+        showToast('Choose a current or future date and a time.', 'error');
         return;
     }
     
+    const confirmBtn = document.getElementById('confirm-schedule-btn');
+    if (confirmBtn.disabled) return;
+    confirmBtn.disabled = true;
     fetch(`/api/maintenance-requests/${currentSchedulingBookingId}/approve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -485,7 +487,8 @@ function confirmScheduleBooking() {
             showToast(data.message || 'Failed to accept', 'error');
         }
     })
-    .catch(err => showToast('Error accepting booking', 'error'));
+    .catch(() => showToast('Could not accept this booking.', 'error'))
+    .finally(() => { confirmBtn.disabled = false; });
 }
 
 function initScheduleModal() {
@@ -513,32 +516,29 @@ function acceptBooking(bookingId) {
     openScheduleModal(bookingId, 'Booking');
 }
 
-function declineBooking(bookingId) {
-    fetch(`/api/maintenance-requests/${bookingId}/deny`, { method: 'POST' })
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                showToast('Booking declined', 'success');
-                loadBusinessBookings();
-            } else {
-                showToast(data.message || 'Failed to decline', 'error');
-            }
-        })
-        .catch(err => showToast('Error declining booking', 'error'));
+function declineBooking(bookingId, button) {
+    if (!window.confirm('Decline this booking request?')) return;
+    return updateBookingDecision(bookingId, 'deny', button);
 }
 
-function completeBooking(bookingId) {
-    fetch(`/api/maintenance-requests/${bookingId}/complete`, { method: 'POST' })
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                showToast('Booking completed!', 'success');
-                loadBusinessBookings();
-            } else {
-                showToast(data.message || 'Failed to complete', 'error');
-            }
-        })
-        .catch(err => showToast('Error completing booking', 'error'));
+function completeBooking(bookingId, button) {
+    return updateBookingDecision(bookingId, 'complete', button);
+}
+async function updateBookingDecision(bookingId, action, button) {
+    if (button?.disabled) return;
+    if (button) button.disabled = true;
+    try {
+        const response = await fetch(`/api/maintenance-requests/${bookingId}/${action}`, {method:'POST'});
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message);
+        showToast(action === 'complete' ? 'Booking completed.' : 'Booking declined.', 'success');
+        loadBusinessBookings();
+        loadBusinessDashboard();
+    } catch (error) {
+        showToast(error.message || 'Could not update the booking.', 'error');
+    } finally {
+        if (button) button.disabled = false;
+    }
 }
 
 
@@ -557,13 +557,10 @@ function displayBusinessReviews(reviews) {
     const container = document.getElementById('business-reviews-list') || document.getElementById('review-list-container');
     if (!container) return;
     
-    if (reviews.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No reviews yet</p>';
-        return;
-    }
+
     
     container.innerHTML = reviews.map(r => {
-        const rating = Math.max(0, Math.min(5, Number(r.rating) || 0));
+        const rating = Math.max(0, Math.min(5, Math.round(Number(r.rating) || 0)));
         const stars = '★'.repeat(rating) + '☆'.repeat(5 - rating);
         const date = r.created_at ? new Date(r.created_at) : new Date();
         const dateStr = date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -571,7 +568,7 @@ function displayBusinessReviews(reviews) {
         const replyText = r.business_comment || r.reply;
         
         return `
-            <div class="review-card" data-review-id="${Number(r.id)}">
+            <div class="review-card" data-review-id="${Number(r.id)}" data-rating="${rating}">
                 <div class="review-header">
                     <span class="reviewer-name">${escapeHtml(r.reviewer_name || 'Resident')}</span>
                     <span class="review-rating">${stars}</span>
@@ -597,6 +594,21 @@ function displayBusinessReviews(reviews) {
             </div>
         `;
     }).join('');
+    const counts = [0,0,0,0,0,0];
+    for (const review of reviews) if (Number.isInteger(Number(review.rating)) && review.rating >= 1 && review.rating <= 5) counts[Number(review.rating)]++;
+    document.querySelectorAll('#reviews-view [data-rating-filter]').forEach(button => {
+        const count = counts[Number(button.dataset.ratingFilter)];
+        button.querySelector('.filter-count').textContent = count;
+        button.querySelector('progress').value = reviews.length ? 100 * count / reviews.length : 0;
+    });
+    document.getElementById('business-total-reviews').textContent = `Based on ${reviews.length} review${reviews.length === 1 ? '' : 's'}`;
+    const average = reviews.length ? reviews.reduce((sum,review) => sum + Number(review.rating),0) / reviews.length : 0;
+    document.getElementById('business-overall-rating').textContent = average.toFixed(1);
+    document.querySelectorAll('#business-rating-stars > *').forEach((star,index) => star.classList.toggle('is-filled', index < Math.round(average)));
+    document.getElementById('profile-reviews-list').innerHTML = reviews.slice(0,3).map(review =>
+        `<article class="ops-record"><div><strong>${escapeHtml(review.reviewer_name || 'Resident')}</strong><p>${escapeHtml(review.review_text)}</p></div><span class="ops-tag">${Number(review.rating)}/5</span></article>`
+    ).join('') || '<p class="ops-empty">No customer reviews yet.</p>';
+    applyBusinessReviewFilter();
 }
 
 
@@ -651,6 +663,15 @@ function initViewSwitcher() {
         }
     });
     
+    document.getElementById('business-tool-search')?.addEventListener('submit', event => {
+        event.preventDefault();
+        const query = document.getElementById('heroSearchInput').value.toLowerCase().trim();
+        if (/review|rating|feedback/.test(query)) showPage('reviews');
+        else if (/schedule|calendar|appointment/.test(query)) showPage('schedule');
+        else if (/booking|request|job/.test(query)) showPage('bookings');
+        else if (/profile|business|account/.test(query)) showPage('profile');
+        else showToast('No workspace tool matched that search.', 'info');
+    });
     const headerSearch = document.getElementById('header-search-btn');
     if(headerSearch) {
         headerSearch.addEventListener('click', () => {
@@ -722,84 +743,26 @@ function initSidebar() {
 }
 
 // --- Rating Logic (for Dashboard) ---
-function initRating(containerId) {
-    const ratingContainer = document.getElementById(containerId);
-    if (!ratingContainer) return; 
-    const ratingMessage = document.getElementById('rating-message');
-    
-    const messages = {
-        1: "Oh no! We'll work hard to improve.",
-        2: "We appreciate your honest feedback.",
-        3: "Thank you! We aim for better.",
-        4: "Great to hear! We are close to perfect.",
-        5: "Fantastic! Your 5-star rating makes our day!",
-    };
-
-    function setupStarListeners() {
-        const stars = ratingContainer.querySelectorAll('svg');
-        if (stars.length === 0) {
-            setTimeout(setupStarListeners, 100);
-            return;
+function initRating() {
+    const buttons = Array.from(document.querySelectorAll('#urvoic-rating .ops-star'));
+    const message = document.getElementById('rating-message');
+    buttons.forEach(button => button.addEventListener('click', async () => {
+        buttons.forEach(star => { star.disabled = true; });
+        const rating = Number(button.dataset.rating);
+        try {
+            const response = await fetch('/api/rating', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({rating})});
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.message);
+            buttons.forEach(star => star.classList.toggle('is-rated', Number(star.dataset.rating) <= rating));
+            message.textContent = 'Thanks for rating Urvoic.';
+        } catch (error) {
+            message.textContent = error.message || 'Could not save your rating. Try again.';
+            buttons.forEach(star => { star.disabled = false; });
         }
-        
-        stars.forEach((star, idx) => {
-            star.style.cursor = 'pointer';
-            star.addEventListener('click', () => {
-                const clickedRating = idx + 1;
-                stars.forEach((s, i) => {
-                    if (i < clickedRating) {
-                        s.setAttribute('fill', '#ff8c00');
-                        s.setAttribute('stroke', '#ff8c00');
-                    } else {
-                        s.setAttribute('fill', 'none');
-                        s.setAttribute('stroke', '#ccc');
-                    }
-                    s.style.pointerEvents = 'none';
-                });
-                if (ratingMessage) ratingMessage.textContent = messages[clickedRating];
-                
-                fetch('/api/rating', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ rating: clickedRating })
-                })
-                .then(res => res.json())
-                .then(data => {
-                    if (data.success) {
-                        showToast('Thank you for your rating!', 'success');
-                        if (ratingMessage) ratingMessage.textContent = 'Thank you for rating Urvoic!';
-                    } else {
-                        showToast('Failed to submit rating', 'error');
-                    }
-                })
-                .catch(err => showToast('Error submitting rating', 'error'));
-            });
-            
-            star.addEventListener('mouseover', () => {
-                stars.forEach((s, i) => {
-                    if (i <= idx) {
-                        s.setAttribute('stroke', '#ff8c00');
-                    } else {
-                        s.setAttribute('stroke', '#ccc');
-                    }
-                });
-            });
-            
-            star.addEventListener('mouseout', () => {
-                stars.forEach(s => {
-                    if (s.getAttribute('fill') !== '#ff8c00') {
-                        s.setAttribute('stroke', '#ccc');
-                    }
-                });
-            });
-        });
-    }
-    
-    setupStarListeners();
+    }));
 }
 
-function initBusinessRating() {
-}
+
 
 function loadMyProfileData() {
     fetch('/api/current-user')
@@ -817,9 +780,13 @@ function loadMyProfileData() {
                 const emailEl = document.querySelector('#profile-view .profile-detail-item[data-field-name="Email"] .profile-detail-value');
                 if (emailEl) emailEl.textContent = user.email || 'N/A';
                 
-                const phoneEl = document.querySelector('#profile-view .profile-detail-item[data-field-name="Phone"] .profile-detail-value');
+                const phoneEl = document.querySelector('#profile-view .profile-detail-item[data-field-name="Phone No."] .profile-detail-value');
                 if (phoneEl) phoneEl.textContent = user.phone || 'N/A';
                 
+                const timing = document.querySelector('#profile-view [data-field-name="Service Timings"] .profile-detail-value');
+                if (timing) timing.textContent = user.service_hours || 'Not set';
+                const unit = document.querySelector('#profile-view [data-field-name="Office / Unit No."] .profile-detail-value');
+                if (unit) unit.textContent = user.business_address || 'Not set';
                 const categoryEl = document.querySelector('#profile-view .profile-detail-item[data-field-name="Service Category"] .profile-detail-value');
                 if (categoryEl) categoryEl.textContent = user.business_category || 'N/A';
                 
@@ -885,113 +852,39 @@ function initBookingTabs() {
         });
     });
 }
-function initBookingActions() {
-    const lists = document.querySelectorAll('#bookings-view .member-list');
-    if (lists.length === 0) return;
-    lists.forEach(list => {
-        list.addEventListener('click', (e) => {
-            const item = e.target.closest('.member-list-item');
-            if (!item) return;
-            const residentName = item.querySelector('.member-name').innerText;
-            
-            if (e.target.closest('.btn-approve')) {
-                itemToSchedule = item; 
-                scheduleModal.classList.add('active');
-            }
-            if (e.target.closest('.btn-deny')) {
-                showToast(`Request from ${residentName} Denied.`, 'error');
-                item.remove();
-            }
-            if (e.target.closest('.btn-complete')) {
-                showToast(`Job for ${residentName} marked Complete!`, 'success');
-                item.remove();
-            }
-            if (e.target.closest('.btn-cancel-sm')) {
-                showToast(`Job for ${residentName} Cancelled.`, 'error');
-                item.remove();
-            }
-        });
-    });
-}
+
 
 // NEW: Booking Schedule Modal Logic
-function initBookingModal() {
-    if (!scheduleModal) return;
-    
-    const closeButtons = scheduleModal.querySelectorAll('.modal-close-btn');
-    const confirmButton = document.getElementById('confirm-schedule-btn');
-    const dateInput = document.getElementById('booking-date');
-    const timeInput = document.getElementById('booking-time');
 
-    closeButtons.forEach(btn => btn.addEventListener('click', () => {
-        scheduleModal.classList.remove('active');
-        itemToSchedule = null;
-    }));
-    
-    confirmButton.addEventListener('click', () => {
-        if (!dateInput.value || !timeInput.value) {
-            showToast('Please select both a date and time.', 'error');
-            return;
-        }
-        
-        if (itemToSchedule) {
-            const residentName = itemToSchedule.querySelector('.member-name').innerText;
-            showToast(`Request from ${residentName} Approved & Scheduled!`, 'success');
-            itemToSchedule.remove(); // Remove item from "New Requests"
-            itemToSchedule = null;
-        }
-        
-        scheduleModal.classList.remove('active');
-        dateInput.value = '';
-        timeInput.value = '';
-    });
-}
 
 // --- Reviews Page Logic ---
 function initRatingFilters() {
-    const reviewView = document.getElementById('reviews-view');
-    if (!reviewView) return;
-    const filterRows = reviewView.querySelectorAll('.filter-row');
-    const allReviewsButton = reviewView.querySelector('.btn-filter-all');
-    const reviewCards = reviewView.querySelectorAll('.review-card[data-rating]');
-    const reviewListTitle = reviewView.querySelector('#review-list-title');
-    const noReviewsMsg = reviewView.querySelector('#no-reviews-found');
-
-    function filterReviews(rating) {
-        let count = 0;
-        reviewCards.forEach(card => {
-            if (card.dataset.rating === rating) {
-                card.style.display = 'block';
-                count++;
-            } else {
-                card.style.display = 'none';
-            }
-        });
-        noReviewsMsg.style.display = (count === 0) ? 'block' : 'none';
-    }
-    function showAllReviews() {
-        reviewCards.forEach(card => { card.style.display = 'block'; });
-        noReviewsMsg.style.display = 'none';
-    }
-
-    filterRows.forEach(row => {
-        row.addEventListener('click', () => {
-            const rating = row.dataset.ratingFilter;
-            filterRows.forEach(r => r.classList.remove('active'));
-            row.classList.add('active');
-            allReviewsButton.classList.remove('active');
-            const plural = (rating === '1') ? 'Star' : 'Stars';
-            reviewListTitle.innerText = `${rating} ${plural} Reviews`;
-            filterReviews(rating);
-        });
+    const root = document.getElementById('reviews-view');
+    root.addEventListener('click', event => {
+        const button = event.target.closest('[data-rating-filter], .btn-filter-all');
+        if (!button) return;
+        root.dataset.activeRating = button.dataset.ratingFilter || 'all';
+        applyBusinessReviewFilter();
     });
-
-    allReviewsButton.addEventListener('click', () => {
-        filterRows.forEach(r => r.classList.remove('active'));
-        allReviewsButton.classList.add('active');
-        reviewListTitle.innerText = `All Reviews (${reviewCards.length})`;
-        showAllReviews();
+}
+function applyBusinessReviewFilter() {
+    const root = document.getElementById('reviews-view');
+    const rating = root.dataset.activeRating || 'all';
+    const cards = [...root.querySelectorAll('#review-list-container .review-card[data-rating]')];
+    let shown = 0;
+    cards.forEach(card => {
+        card.hidden = rating !== 'all' && card.dataset.rating !== rating;
+        if (!card.hidden) shown++;
     });
+    root.querySelectorAll('[data-rating-filter], .btn-filter-all').forEach(button => {
+        const active = (button.dataset.ratingFilter || 'all') === rating;
+        button.classList.toggle('active',active);
+        button.setAttribute('aria-pressed',String(active));
+    });
+    root.querySelector('#review-list-title').textContent = rating === 'all' ? `All reviews (${shown})` : `${rating}-star reviews (${shown})`;
+    const empty = root.querySelector('#no-reviews-found');
+    empty.hidden = shown > 0;
+    empty.textContent = rating === 'all' ? 'No customer reviews yet.' : 'No reviews match this rating.';
 }
 const scheduleDate = new Intl.DateTimeFormat('en-IN', {
     day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'

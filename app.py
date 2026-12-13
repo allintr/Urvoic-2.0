@@ -2578,18 +2578,16 @@ def create_shift_report():
     
     data = request.get_json()
     
-    shift_date = data.get('shift_date', datetime.utcnow().strftime('%Y-%m-%d'))
-    
+    shift_date = data.get('shift_date') or society_today().isoformat()
     try:
-        visitors_count = VisitorLog.query.filter_by(
-            guard_id=current_user.id,
-            society_name=current_user.society_name
-        ).filter(
-            VisitorLog.created_at >= datetime.strptime(shift_date, '%Y-%m-%d')
-        ).count()
-    except:
-        visitors_count = 0
-    
+        local_midnight = datetime.strptime(shift_date, '%Y-%m-%d')
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'message': 'Enter a valid shift date'}), 400
+    start_utc = local_midnight - timedelta(hours=5, minutes=30)
+    end_utc = start_utc + timedelta(days=1)
+    visitors_count = VisitorLog.query.filter_by(guard_id=current_user.id, society_name=current_user.society_name).filter(
+        VisitorLog.created_at >= start_utc, VisitorLog.created_at < end_utc).count()
+
     shift_start = None
     if data.get('shift_start_time'):
         try:
@@ -3367,6 +3365,7 @@ def get_all_residents():
             'flat_number': u.flat_number,
             'role': u.role,
             'user_type': u.user_type,
+            'is_main_admin': u.is_main_admin,
             'is_approved': u.is_approved
         } for u in residents]
     })
@@ -3502,6 +3501,8 @@ def demote_admin():
     if user.id == current_user.id:
         return jsonify({'success': False, 'message': 'Cannot demote yourself'}), 400
     
+    if user.is_main_admin:
+        return jsonify({'success': False, 'message': 'The primary society admin cannot be demoted'}), 400
     user.role = 'resident'
     db.session.commit()
     log_activity('Admin Demoted', f"Demoted {user.full_name} to Resident", current_user)
@@ -3906,27 +3907,21 @@ def mark_payment_paid():
 def send_payment_reminder():
     if current_user.role != 'admin':
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    data = request.get_json()
-    payment = Payment.query.get(data['payment_id'])
-    
-    if not payment or payment.society_name != current_user.society_name:
-        return jsonify({'success': False, 'message': 'Payment not found'}), 404
-    
-    notification = ActivityLog(
-        action='Payment Reminder',
-        description=f"Reminder: Your maintenance payment of ₹{payment.amount} for {payment.due_date} is pending",
-        user_id=payment.payer_id,
-        user_name='Admin',
-        user_type='notification',
-        society_name=current_user.society_name
-    )
-    db.session.add(notification)
-    db.session.commit()
-    
-    log_activity('Sent Reminder', f"Sent payment reminder to {payment.payer_name}", current_user)
-    
-    return jsonify({'success': True, 'message': f'Reminder sent to {payment.payer_name}'})
+    data = request.get_json(silent=True) or {}
+    payment = db.session.get(Payment, data.get('payment_id')) if data.get('payment_id') else None
+    if (not payment or payment.society_name != current_user.society_name or
+            payment.payment_type not in ('society_bill', 'maintenance') or not payment.payer_id):
+        return jsonify({'success': False, 'message': 'Resident bill not found'}), 404
+    payer = db.session.get(User, payment.payer_id)
+    if not payer or not payer.is_approved or payer.society_name != current_user.society_name:
+        return jsonify({'success': False, 'message': 'Active resident not found'}), 404
+    if payment.status != 'pending':
+        return jsonify({'success': False, 'message': 'Only pending bills can be reminded'}), 409
+    create_notification(payer.id, 'Payment reminder',
+        f'Your society bill of ₹{payment.amount:,.2f} due {payment.due_date or "on the date shown in Payments"} is pending.',
+        'payment_reminder', current_user.society_name, payment.id)
+    log_activity('Sent Reminder', f'Sent payment reminder to {payer.full_name}', current_user)
+    return jsonify({'success': True, 'message': 'Reminder added to the resident’s Urvoic notifications'})
 
 
 @app.route('/api/chat-groups/society', methods=['GET'])

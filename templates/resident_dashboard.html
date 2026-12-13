@@ -6,16 +6,18 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ user.society_name or "Society" }} | Urvoic</title>
-    <link rel="stylesheet" href="/static/resident_dashboard.css">
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <link rel="stylesheet" href="/static/resident_dashboard.css?v=workspace-1">
+    <script src="/static/workspace-icons.js?v=1" defer></script>
     <script src="https://checkout.razorpay.com/v1/checkout.js" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.6.0/socket.io.min.js"></script>
-    <script src="/static/resident_dashboard.js" defer></script>
+    <script src="/static/resident_dashboard.js?v=resident-workspace-1" defer></script>
     <link rel="stylesheet" href="/static/dashboard-interactions.css">
     <script src="/static/dashboard-interactions.js" defer></script>
     <link rel="icon" href="/static/urvoic-mark.png">
     <link rel="stylesheet" href="/static/workspace.css">
-    <script src="/static/workspace.js" defer></script>
+    <link rel="stylesheet" href="/static/resident-workspace.css?v=1">
+    <link rel="stylesheet" href="/static/authenticated-workspace.css?v=1">
+    <script src="/static/workspace.js?v=2" defer></script>
 </head>
 <body class="urvoic-dashboard workspace workspace--resident">
 <script>
@@ -30,7 +32,7 @@
         <div class="profile-pic-placeholder">{{ user.full_name[0].upper() }}</div>
         <h4 class="profile-name">{{ user.full_name }}</h4>
         <p class="profile-flat">Flat {{ user.flat_number }}</p>
-        <a onclick="showMyProfilePage()" class="btn-sidebar btn-view-profile">View Profile</a>
+        <a onclick="showMyProfilePage()" class="btn-sidebar btn-view-profile" data-workspace-view="my-profile-view">View Profile</a>
     </div>
     <div class="sidebar-links">
         <button type="button" class="btn-sidebar" onclick="showDashboardPage()" data-workspace-view="resident-dashboard-view"><i data-lucide="layout-dashboard" aria-hidden="true"></i><span>Home</span></button>
@@ -41,7 +43,7 @@
         <button type="button" class="btn-sidebar" onclick="showServiceProvidersPage()" data-workspace-view="service-providers-view"><i data-lucide="briefcase-business" aria-hidden="true"></i><span>Service providers</span></button>
         <button type="button" class="btn-sidebar" onclick="showReviewPage()" data-workspace-view="review-view"><i data-lucide="star" aria-hidden="true"></i><span>Reviews</span></button>
         <button type="button" class="btn-sidebar" onclick="showResidentsChatPage()" data-workspace-view="residents-chat-view"><i data-lucide="messages-square" aria-hidden="true"></i><span>Residents chat</span></button>
-        <button type="button" class="btn-sidebar btn-past-activities" onclick="navigateToRecentActivities()"><i data-lucide="activity" aria-hidden="true"></i><span>Recent Activities</span></button>
+        <button type="button" class="btn-sidebar btn-past-activities" onclick="navigateToRecentActivities()" data-workspace-view="past-activities-view"><i data-lucide="activity" aria-hidden="true"></i><span>Recent Activities</span></button>
         <button type="button" class="btn-sidebar btn-recent-activities" onclick="showPastActivitiesPage()"><i data-lucide="history" aria-hidden="true"></i><span>Past Activities</span></button>
         <button type="button" class="btn-sidebar btn-support" onclick="navigateToInfo('contact')"><i data-lucide="life-buoy" aria-hidden="true"></i><span>Support</span></button>
     </div>
@@ -94,123 +96,70 @@
   </header>
 
   <div id="resident-dashboard-view" class="view-section active-view">
-      <main class="hero">
-        <div class="hero-inner">
-          <div class="workspace-welcome">
-            <p class="workspace-eyebrow">Community home</p>
-            <h1 class="hero-title">{{ user.society_name }}</h1>
-            <p class="hero-sub">Welcome back, {{ user.full_name }}.</p>
-          </div>
-          <div class="search-row">
-            <input id="heroSearchInput" class="search-input" placeholder="Search for a service..." aria-label="Search for a service" />
-            <button class="search-btn" aria-label="search-button" onclick="handleSearch()">
-              <i data-lucide="search" style="width: 18px; height: 18px;"></i>
-            </button>
-          </div>
+    <main class="resident-overview">
+      <section class="resident-welcome" aria-labelledby="resident-home-title">
+        <div>
+          <p class="resident-kicker">Resident workspace / Overview</p>
+          <h1 id="resident-home-title">{{ user.society_name or "Your community" }}</h1>
+          <p>Welcome back, {{ user.full_name }}. Find your society updates and everyday services here.</p>
+          {% if user.flat_number %}<span class="resident-home-tag">Flat {{ user.flat_number }}</span>{% endif %}
         </div>
-      </main>
-
-      <section class="services-section">
-        <div class="container">
-          <h3 class="section-title">Society services</h3>
-          <div class="services-grid">
-            <div class="service-card" role="button" tabindex="0" onclick="showMaintenancePage()">
-              <div class="service-icon"><i data-lucide="wrench" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i></div>
-              <div class="workspace-card-copy"><div class="service-label">Maintenance Request</div><p>Raise a request and follow its progress</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
-            </div>
-            <div class="service-card" role="button" tabindex="0" onclick="showReviewPage()">
-              <div class="service-icon"><i data-lucide="star" width="36" height="36" fill="#0b2f3a" stroke="#0b2f3a" stroke-width="1.5"></i></div>
-              <div class="workspace-card-copy"><div class="service-label">Reviews</div><p>Read and manage reviews</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
-            </div>
-            <div class="service-card" role="button" tabindex="0" onclick="showVisitorLogPage()">
-              <div class="service-icon"><i data-lucide="door-open" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i></div>
-              <div class="workspace-card-copy"><div class="service-label">Visitor Log</div><p>Review entry requests and visitor history</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
-            </div>
-            <div class="service-card" role="button" tabindex="0" onclick="showPaymentsPage()">
-              <div class="service-icon"><i data-lucide="credit-card" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i></div>
-              <div class="workspace-card-copy"><div class="service-label">Payments & Bills</div><p>Check outstanding dues and receipts</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
-            </div>
-            <div class="service-card" role="button" tabindex="0" onclick="showServiceProvidersPage()">
-              <div class="service-icon"><i data-lucide="briefcase" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i></div>
-              <div class="workspace-card-copy"><div class="service-label">Service Providers</div><p>Find services available in your society</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
-            </div>
-            <div class="service-card" role="button" tabindex="0" onclick="showResidentsChatPage()">
-              <div class="service-icon"><i data-lucide="message-square" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i></div>
-              <div class="workspace-card-copy"><div class="service-label">Residents Chat</div><p>Open your society conversations</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
-            </div>
-          </div>
+        <form class="resident-search" id="residentServiceSearch" onsubmit="event.preventDefault();handleSearch()">
+          <label for="heroSearchInput">Find a service</label>
+          <div><input id="heroSearchInput" type="search" placeholder="e.g. visitor log" required><button type="submit">Search</button></div>
+        </form>
+      </section>
+      <section class="resident-shortcuts" aria-labelledby="resident-service-title">
+        <div class="resident-section-head"><h2 id="resident-service-title">Society services</h2><p>Go straight to the tools you use most.</p></div>
+        <div class="resident-action-grid">
+          {% set resident_actions = [
+            ('wrench', 'Maintenance', 'Raise a request and track its progress', 'showMaintenancePage()'),
+            ('door-open', 'Visitor log', 'Pre-approve guests and review entries', 'showVisitorLogPage()'),
+            ('wallet', 'Payments & bills', 'Check society dues and past receipts', 'showPaymentsPage()'),
+            ('briefcase', 'Service providers', 'Find approved help in your community', 'showServiceProvidersPage()'),
+            ('star', 'Reviews', 'Read or share feedback about local services', 'showReviewPage()'),
+            ('messages-square', 'Residents chat', 'Open conversations in your society', 'showResidentsChatPage()')
+          ] %}
+          {% for icon, title, detail, action in resident_actions %}
+          <button class="resident-action" type="button" onclick="{{ action }}">
+            <span class="resident-action-index" aria-hidden="true"><i data-lucide="{{ icon }}"></i><span>{{ '%02d'|format(loop.index) }}</span></span>
+            <span class="resident-action-copy"><strong>{{ title }}</strong><span>{{ detail }}</span></span><span aria-hidden="true">↗</span>
+          </button>
+          {% endfor %}
         </div>
       </section>
+      <section class="resident-home-panels" aria-label="Community activity">
+        <article class="resident-home-panel">
+          <div class="resident-section-head"><h2>Recent activity</h2><p>Your latest updates, newest first.</p></div>
+          <ul class="activity-list resident-home-activity" id="resident-activity-list" aria-live="polite"><li>Loading activity…</li></ul>
+          <button type="button" class="resident-panel-link" onclick="showPastActivitiesPage()">View all activity →</button>
+        </article>
+        <article class="resident-home-panel">
+          <div class="resident-section-head"><h2>Community notices</h2><p>Read updates from your society administrator.</p></div>
+          <button type="button" class="resident-panel-link" onclick="showAnnouncementPage()">View announcements →</button>
+          <div class="resident-rating"><h3>How is Urvoic working for you?</h3>
+            <div class="resident-stars" id="urvoic-rating" role="group" aria-label="Rate Urvoic">
+              {% for score in range(1,6) %}<button type="button" data-rating="{{ score }}" aria-label="{{ score }} out of 5 stars" aria-pressed="false"><span aria-hidden="true">★</span></button>{% endfor %}
+            </div><p id="rating-message" role="status">Choose a rating.</p>
+          </div>
+        </article>
+      </section>
+    </main>
+  </div>
 
-      <section class="signup-options" id="community-snapshot-section"> 
-        <div class="footer-inner container signup-inner"> 
-          <h4>Your Community Snapshot</h4> 
-          <p class="signup-subtext">Quick view of your recent activities and community happenings.</p> 
-          <div class="activity-grid-wrapper"> 
-            <div class="activity-card activity-left"> <h5 class="activity-title">Recent Activity Log</h5> 
-              <ul class="activity-list" id="resident-activity-list"> 
-                <li style="text-align:center;color:#999;">Loading activities...</li>
-              </ul> 
-              <img src="https://i.ibb.co/mCmvRj6x/IMG-20251110-221150.jpg" alt="A vertical abstract community illustration" class="signup-vertical-image" /> 
-            </div> 
-            <div class="activity-card activity-right"> 
-              <h5 class="activity-title">Community Suggestions</h5> 
-              <div class="chat-demo-box" id="community-chat-preview"> 
-                <p style="color:#999;font-size:14px;">Loading chat...</p>
-                <a onclick="showResidentsChatPage()" class="btn-chat-view" style="cursor:pointer;">View Chat</a> 
-              </div> 
-            </div> 
-          </div> 
-        </div> 
-      </section>
-      
-      <section class="we-are-section"> 
-        <div class="container"> 
-          <div class="we-are-inner we-are-grid"> 
-            <div class="we-are-left"> 
-              <h4 class="we-are-title">We're Urvoic</h4> 
-              <img src="https://i.ibb.co/JwfKGWwJ/IMG-20251110-220238.jpg" alt="Horizontal community illustration" class="we-are-image" /> 
-              <div class="mission-box"> 
-                <h5 class="mission-title">Our Mission</h5> 
-                <p class="we-are-sub">A community based Society platform. A platform where people living in the same society can Connect, Communicate, Solve problems &amp; make better choices together.</p> 
-              </div> 
-            </div> 
-            <div class="we-are-right"> 
-              <div class="rating-box"> 
-                <h5 class="rating-title">Your satisfaction is our success</h5> 
-                <div class="star-rating-icons" id="urvoic-rating"> 
-                    <i data-lucide="star" data-rating="1" fill="#ff8c00" stroke="#ff8c00"></i> 
-                    <i data-lucide="star" data-rating="2" fill="#ff8c00" stroke="#ff8c00"></i> 
-                    <i data-lucide="star" data-rating="3" fill="#ff8c00" stroke="#ff8c00"></i> 
-                    <i data-lucide="star" data-rating="4" fill="#ff8c00" stroke="#ff8c00"></i> 
-                    <i data-lucide="star" data-rating="5" fill="#ff8c00" stroke="#ff8c00"></i> 
-                </div> 
-                <p id="rating-message" class="rating-message-text">Click a star to rate us!</p> 
-              </div> 
-              <div class="chat-demo-orange"> 
-                <h5 class="chat-demo-title">Live Society Chat</h5> 
-                <div id="quick-chat-preview">
-                  <p style="color:#999;font-size:14px;">Loading chat...</p>
-                </div>
-                <a onclick="showResidentsChatPage()" class="btn-chat-view" style="cursor:pointer; display:inline-block; margin-top:10px;">Join Chat</a>
-              </div> 
-            </div> 
-          </div> 
-        </div> 
-      </section>
-  </div> 
-  
   <div id="maintenance-view" class="view-section">
       <main class="page-main">
           <div class="container">
               <div class="page-header">
-                  <button class="icon-btn" onclick="showDashboardPage()" style="background: var(--glass); color: var(--dark); border: 1px solid var(--glass);">
+                  <button class="icon-btn resident-back" type="button" aria-label="Back to overview" onclick="showDashboardPage()" style="background: var(--glass); color: var(--dark); border: 1px solid var(--glass);">
                        <i data-lucide="arrow-left"></i>
                   </button>
                   <div class="page-header-icon"> <i data-lucide="wrench"></i> </div>
                   <div> <h1 class="page-title">Maintenance Request</h1> <p class="page-subtitle">Submit a new request or view public issues</p> </div>
               </div>
-              <div class="page-card">
+              <div class="resident-view-grid">
+              <section class="page-card resident-view-panel resident-view-form">
+                  <div class="resident-section-head"><h2>Create a request</h2><p>Choose who can see the request and describe what needs attention.</p></div>
                   <form onsubmit="handleFormSubmit(event, 'Request Submitted!')">
                       <div class="form-group">
                           <label>Request Type</label>
@@ -239,7 +188,8 @@
                       
                       <button type="submit" class="form-submit-btn">Submit Request</button>
                   </form>
-              </div>
+              </section>
+              <section class="resident-view-panel resident-view-feed">
               
               <div class="form-toggle" id="requestTypeToggle" style="margin: 20px 0;">
                   <button type="button" class="toggle-btn active" data-value="public">Public Requests</button>
@@ -259,6 +209,8 @@
                       <p style="text-align:center; color:var(--muted); padding:20px;">No private requests. Create one above!</p>
                   </div>
               </div>
+              </section>
+              </div>
           </div>
       </main>
   </div> 
@@ -267,7 +219,7 @@
       <main class="page-main">
           <div class="container">
               <div class="page-header">
-                  <button class="icon-btn" onclick="showDashboardPage()" style="background: var(--glass); color: var(--dark); border: 1px solid var(--glass);">
+                  <button class="icon-btn resident-back" type="button" aria-label="Back to overview" onclick="showDashboardPage()" style="background: var(--glass); color: var(--dark); border: 1px solid var(--glass);">
                        <i data-lucide="arrow-left"></i>
                   </button>
                   <div class="page-header-icon" style="background-color: #fff4e6; color: var(--orange);">
@@ -279,7 +231,9 @@
                   </div>
               </div>
               
-              <div class="page-card">
+              <div class="resident-view-grid">
+              <section class="page-card resident-view-panel resident-view-form">
+                  <div class="resident-section-head"><h2>Write a review</h2><p>Choose the recipient, then add a rating and comment.</p></div>
                   <form onsubmit="handleFormSubmit(event, 'Review Submitted!')">
                       <div class="form-group">
                           <label for="review-category">Review Category</label>
@@ -291,14 +245,14 @@
                       </div>
                       <div class="form-group">
                           <label for="review-business-id">Review recipient</label>
-                          <select id="review-business-id" class="form-input">
+                          <select id="review-business-id" class="form-input" required disabled>
                               <option value="">Choose a category first</option>
                           </select>
                       </div>
                       <div class="form-group">
                           <label>Your Rating</label>
-                          <div class="star-rating-form" id="reviewStarRating">
-                              <i data-lucide="star" data-value="1"></i> <i data-lucide="star" data-value="2"></i> <i data-lucide="star" data-value="3"></i> <i data-lucide="star" data-value="4"></i> <i data-lucide="star" data-value="5"></i>
+                          <div class="star-rating-form resident-stars" id="reviewStarRating" role="group" aria-label="Review rating">
+                              {% for score in range(1,6) %}<button type="button" data-value="{{ score }}" aria-label="{{ score }} review stars" aria-pressed="false"><span aria-hidden="true">★</span></button>{% endfor %}
                           </div>
                           <input type="hidden" id="starRatingInput" value="0" required>
                       </div>
@@ -312,13 +266,16 @@
                       </div>
                       <button type="submit" class="form-submit-btn">Submit Review</button>
                   </form>
-              </div>
+              </section>
+              <section class="resident-view-panel resident-view-feed">
               
               <h2 class="feed-title">Public Reviews</h2>
               <p style="font-size:13px; color:var(--muted); margin-bottom:15px;">All submitted reviews appear here for the community to see.</p>
               
               <div class="item-grid" id="public-reviews-grid">
                   <p style="text-align:center;color:#999;padding:20px;">Loading reviews...</p>
+              </div>
+              </section>
               </div>
           </div>
       </main>
@@ -328,7 +285,7 @@
       <main class="page-main">
           <div class="container">
               <div class="page-header">
-                  <button class="icon-btn" onclick="showDashboardPage()" style="background: var(--glass); color: var(--dark); border: 1px solid var(--glass);">
+                  <button class="icon-btn resident-back" type="button" aria-label="Back to overview" onclick="showDashboardPage()" style="background: var(--glass); color: var(--dark); border: 1px solid var(--glass);">
                        <i data-lucide="arrow-left"></i>
                   </button>
                   <div class="page-header-icon" style="background-color: var(--blue-bg); color: var(--blue);">
@@ -340,8 +297,9 @@
                   </div>
               </div>
               
-              <div class="page-card">
-                  <h3 class="visitor-request-heading">Pre-approve a visitor</h3>
+              <div class="resident-view-grid">
+              <section class="page-card resident-view-panel resident-view-form">
+                  <h2 class="visitor-request-heading">Pre-approve a visitor</h2>
                 <p>Tell the gate team who to expect and when.</p>
                 <form id="visitor-preapproval-form" class="visitor-preapproval">
                     <label>Visitor name<input name="visitor_name" required maxlength="100"></label>
@@ -351,18 +309,22 @@
                     <label>Visitor phone <small>(optional)</small><input name="visitor_phone" type="tel" maxlength="20"></label>
                     <button class="btn-primary" type="submit">Pre-approve visitor</button>
                 </form>
-                <h3 class="visitor-request-heading">Pending visitor requests</h3>
+                </section>
+                <section class="resident-view-panel resident-view-feed">
+                <h2 class="visitor-request-heading">Pending visitor requests</h2>
                   <p>Requests appear after a guard registers a visitor at the gate.</p>
                   <div id="pending-requests-list" class="visitor-form-content active">
                       <p style="text-align:center;color:#999;padding:20px;">Loading pending requests...</p>
                   </div>
+                </section>
               </div>
-              
+              <section class="resident-view-panel resident-view-wide">
               <h2 class="feed-title">Visitor History</h2>
               
               <div class="item-grid" id="visitor-history-grid">
                   <p style="text-align:center;color:#999;padding:20px;">Loading visitor history...</p>
-              </div> 
+              </div>
+              </section>
           </div>
       </main>
   </div> 
@@ -371,7 +333,7 @@
       <main class="page-main">
           <div class="container">
               <div class="page-header">
-                  <button class="icon-btn" onclick="showDashboardPage()" style="background: var(--glass); color: var(--dark); border: 1px solid var(--glass);">
+                  <button class="icon-btn resident-back" type="button" aria-label="Back to overview" onclick="showDashboardPage()" style="background: var(--glass); color: var(--dark); border: 1px solid var(--glass);">
                        <i data-lucide="arrow-left"></i>
                   </button>
                   <div class="page-header-icon" style="background-color: var(--blue-bg); color: var(--blue);">
@@ -383,17 +345,20 @@
                   </div>
               </div>
               
-              <div id="pending-dues-section">
+              <div class="resident-view-grid resident-bill-grid">
+              <section class="resident-view-panel" id="pending-dues-section">
                   <h2 class="feed-title">Pending Dues</h2>
                   <div id="pending-dues-list" style="margin-bottom: 24px;">
                       <p style="text-align:center; color:var(--muted); padding:20px;">No pending dues at this time.</p>
                   </div>
-              </div>
-              
+              </section>
+              <section class="resident-view-panel">
               <h2 class="feed-title">Payment History</h2>
               
               <div class="item-grid" id="payment-history-list">
                   <p style="text-align:center;color:#999;padding:20px;">No payment history available</p>
+              </div>
+              </section>
               </div>
           </div>
       </main>
@@ -403,7 +368,7 @@
       <main class="page-main">
           <div class="container">
               <div class="page-header">
-                  <button class="icon-btn" onclick="showDashboardPage()" style="background: var(--glass); color: var(--dark); border: 1px solid var(--glass);">
+                  <button class="icon-btn resident-back" type="button" aria-label="Back to overview" onclick="showDashboardPage()" style="background: var(--glass); color: var(--dark); border: 1px solid var(--glass);">
                        <i data-lucide="arrow-left"></i>
                   </button>
                   <div class="page-header-icon" style="background-color: var(--green-bg); color: var(--brand);">
@@ -415,11 +380,13 @@
                   </div>
               </div>
               
-              <h2 class="feed-title">Recent Announcements</h2>
+              <section class="resident-view-panel resident-view-wide">
+                  <h2 class="feed-title">Recent Announcements</h2>
               
               <div class="announcement-feed" data-announcement-feed>
                   <p style="text-align:center;color:#999;padding:20px;">Loading announcements...</p>
               </div>
+              </section>
           </div>
       </main>
   </div> 
@@ -428,7 +395,7 @@
       <main class="page-main">
           <div class="container">
               <div class="page-header">
-                  <button class="icon-btn" onclick="showDashboardPage()" style="background: var(--glass); color: var(--dark); border: 1px solid var(--glass);">
+                  <button class="icon-btn resident-back" type="button" aria-label="Back to overview" onclick="showDashboardPage()" style="background: var(--glass); color: var(--dark); border: 1px solid var(--glass);">
                        <i data-lucide="arrow-left"></i>
                   </button>
                   <div class="page-header-icon" style="background-color: var(--blue-bg); color: var(--blue);">
@@ -440,16 +407,18 @@
                   </div>
               </div>
               
-              <div class="chat-list-container" id="chat-groups-list">
+              <section class="resident-view-panel resident-view-wide">
+                  <div class="chat-list-container" id="chat-groups-list">
                   <p style="text-align:center;color:#999;padding:20px;">Loading chat groups...</p>
               </div>
+              </section>
           </div>
       </main>
   </div> 
   
   <div id="individual-chat-view" class="view-section">
       <div class="chat-view-header">
-          <button class="icon-btn" onclick="showResidentsChatPage()">
+          <button class="icon-btn resident-back" type="button" aria-label="Back to chats" onclick="closeChatView()">
                <i data-lucide="arrow-left"></i>
           </button>
           <div class="chat-icon" style="background-color: var(--blue-bg); color: var(--blue);">
@@ -466,9 +435,9 @@
       </div>
       
       <div class="chat-view-footer">
-          <input type="text" id="chatInput" maxlength="2000" class="form-input chat-input" placeholder="Type a message...">
-          <button class="btn-send" onclick="sendChatMessage()">
-              <i data-lucide="send"></i>
+          <input type="text" id="chatInput" aria-label="Chat message" maxlength="2000" class="form-input chat-input" placeholder="Type a message...">
+          <button class="btn-send" type="button" id="sendChatBtn">
+              <span>Send</span><i data-lucide="send" aria-hidden="true"></i>
           </button>
       </div>
   </div> 
@@ -477,7 +446,7 @@
       <main class="page-main">
           <div class="container">
               <div class="page-header">
-                  <button class="icon-btn" onclick="showDashboardPage()" style="background: var(--glass); color: var(--dark); border: 1px solid var(--glass);">
+                  <button class="icon-btn resident-back" type="button" aria-label="Back to overview" onclick="showDashboardPage()" style="background: var(--glass); color: var(--dark); border: 1px solid var(--glass);">
                        <i data-lucide="arrow-left"></i>
                   </button>
                   <div class="page-header-icon" style="background-color: var(--green-bg); color: var(--brand);">
@@ -489,7 +458,7 @@
                   </div>
               </div>
               
-              <div class="page-card" style="text-align: center;">
+              <div class="page-card resident-profile-card">
                   <div style="position: relative; width: 120px; margin: 0 auto;">
                       <img id="resident-profile-pic" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3C/svg%3E" style="width: 120px; height: 120px; border-radius: 50%; object-fit: cover; display: none;">
                       <div id="resident-pic-placeholder" class="profile-pic-placeholder" style="width: 120px; height: 120px; font-size: 48px; margin-bottom: 16px;">P</div>
@@ -529,12 +498,12 @@
                           <div class="profile-detail-display">
                               <div class="profile-detail-info">
                                   <span class="profile-detail-label">Name</span>
-                                  <span class="profile-detail-value" data-original-value="Prashant">Prashant</span>
+                                  <span class="profile-detail-value" data-original-value="{{ user.full_name }}">{{ user.full_name }}</span>
                               </div>
                               <button class="icon-btn btn-edit-toggle" style="color: var(--dark);"><i data-lucide="edit-2" style="width: 16px;"></i></button>
                           </div>
                           <div class="profile-detail-edit">
-                              <input type="text" class="profile-edit-input" value="Prashant">
+                              <input type="text" class="profile-edit-input" value="{{ user.full_name }}">
                               <div class="profile-edit-actions">
                                   <button class="btn-save"><i data-lucide="check"></i></button>
                                   <button class="btn-cancel"><i data-lucide="x"></i></button>
@@ -546,12 +515,12 @@
                           <div class="profile-detail-display">
                               <div class="profile-detail-info">
                                   <span class="profile-detail-label">Email</span>
-                                  <span class="profile-detail-value" data-original-value="prashant@example.com">prashant@example.com</span>
+                                  <span class="profile-detail-value" data-original-value="{{ user.email }}">{{ user.email }}</span>
                               </div>
                               <button class="icon-btn btn-edit-toggle" style="color: var(--dark);"><i data-lucide="edit-2" style="width: 16px;"></i></button>
                           </div>
                           <div class="profile-detail-edit">
-                              <input type="email" class="profile-edit-input" value="prashant@example.com">
+                              <input type="email" class="profile-edit-input" value="{{ user.email }}">
                               <div class="profile-edit-actions">
                                   <button class="btn-save"><i data-lucide="check"></i></button>
                                   <button class="btn-cancel"><i data-lucide="x"></i></button>
@@ -563,12 +532,12 @@
                           <div class="profile-detail-display">
                               <div class="profile-detail-info">
                                   <span class="profile-detail-label">Phone No.</span>
-                                  <span class="profile-detail-value" data-original-value="+91 98765 43210">+91 98765 43210</span>
+                                  <span class="profile-detail-value" data-original-value="{{ user.phone or '' }}">{{ user.phone or "Not set" }}</span>
                               </div>
                               <button class="icon-btn btn-edit-toggle" style="color: var(--dark);"><i data-lucide="edit-2" style="width: 16px;"></i></button>
                           </div>
                           <div class="profile-detail-edit">
-                              <input type="tel" class="profile-edit-input" value="+91 98765 43210">
+                              <input type="tel" class="profile-edit-input" value="{{ user.phone or '' }}">
                               <div class="profile-edit-actions">
                                   <button class="btn-save"><i data-lucide="check"></i></button>
                                   <button class="btn-cancel"><i data-lucide="x"></i></button>
@@ -606,7 +575,7 @@
                                       <li style="color: var(--muted); font-size: 13px;">Loading...</li>
                                   </ul>
                               </div>
-                              <button class="icon-btn btn-edit-toggle" style="color: var(--dark);" onclick="showAddFamilyMemberForm()"><i data-lucide="plus" style="width: 16px;"></i></button>
+                              <button class="resident-panel-link" type="button" onclick="showAddFamilyMemberForm()">Add family member</button>
                           </div>
                       </li>
 
@@ -618,7 +587,7 @@
                                       <li style="color: var(--muted); font-size: 13px;">Loading...</li>
                                   </ul>
                               </div>
-                              <button class="icon-btn btn-edit-toggle" style="color: var(--dark);" onclick="showAddVehicleForm()"><i data-lucide="plus" style="width: 16px;"></i></button>
+                              <button class="resident-panel-link" type="button" onclick="showAddVehicleForm()">Add vehicle</button>
                           </div>
                       </li>
                       
@@ -638,7 +607,7 @@
       <main class="page-main">
           <div class="container">
               <div class="page-header">
-                  <button class="icon-btn" onclick="showDashboardPage()" style="background: var(--glass); color: var(--dark); border: 1px solid var(--glass);">
+                  <button class="icon-btn resident-back" type="button" aria-label="Back to overview" onclick="showDashboardPage()" style="background: var(--glass); color: var(--dark); border: 1px solid var(--glass);">
                        <i data-lucide="arrow-left"></i>
                   </button>
                   <div class="page-header-icon" style="background-color: var(--blue-bg); color: var(--blue);">
@@ -650,11 +619,13 @@
                   </div>
               </div>
 
-              <h2 class="feed-title">All Activities</h2>
+              <section class="resident-view-panel resident-view-wide">
+                  <h2 class="feed-title">All Activities</h2>
 
               <div class="item-grid" id="past-activities-grid">
                   <p style="text-align:center;color:#999;padding:20px;">Loading activities...</p>
               </div>
+              </section>
           </div>
       </main>
   </div> 
@@ -679,7 +650,7 @@
       <main class="page-main">
           <div class="container">
               <div class="page-header">
-                  <button class="icon-btn" onclick="showDashboardPage()" style="background: var(--glass); color: var(--dark); border: 1px solid var(--glass);">
+                  <button class="icon-btn resident-back" type="button" aria-label="Back to overview" onclick="showDashboardPage()" style="background: var(--glass); color: var(--dark); border: 1px solid var(--glass);">
                        <i data-lucide="arrow-left"></i>
                   </button>
                   <div class="page-header-icon" style="background-color: #e0f7fa; color: #006064;">
@@ -691,15 +662,12 @@
                   </div>
               </div>
 
-              <div class="filter-scroll-container">
-                  <button class="filter-pill active" onclick="filterServices('all')">All</button>
-                  <button class="filter-pill" onclick="filterServices('electrician')">Electrician</button>
-                  <button class="filter-pill" onclick="filterServices('plumber')">Plumber</button>
-                  <button class="filter-pill" onclick="filterServices('tutor')">Tutor</button>
-                  <button class="filter-pill" onclick="filterServices('cleaner')">Cleaner</button>
-                  <button class="filter-pill" onclick="filterServices('carpenter')">Carpenter</button>
+              <div class="resident-directory-tools">
+                <div class="resident-section-head"><h2>Approved directory</h2><p>Filter by services available in your society.</p></div>
+                <div><label for="resident-provider-category">Service category</label>
+                  <select id="resident-provider-category" class="form-input" onchange="filterServices(this.value)" disabled><option value="">All categories</option></select>
+                </div>
               </div>
-
               <div class="service-list-grid" id="service-providers-list">
                   <p style="text-align:center;color:#999;padding:20px;">Loading service providers...</p>
               </div>
@@ -709,6 +677,28 @@
   
   {% include '_footer.html' %}
 
+  <dialog class="resident-edit-dialog" id="resident-family-dialog" aria-labelledby="resident-family-title">
+    <form data-resident-record="family">
+      <h2 id="resident-family-title">Add a family member</h2>
+      <label>Name<input name="name" required maxlength="100"></label>
+      <label>Relationship<input name="relationship" required maxlength="50"></label>
+      <label>Age <small>(optional)</small><input name="age" type="number" min="0" max="130"></label>
+      <label>Phone <small>(optional)</small><input name="phone" type="tel" maxlength="20"></label>
+      <p class="resident-dialog-error" role="status"></p>
+      <div class="resident-dialog-actions"><button class="btn-secondary" type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="btn-primary" type="submit">Add member</button></div>
+    </form>
+  </dialog>
+  <dialog class="resident-edit-dialog" id="resident-vehicle-dialog" aria-labelledby="resident-vehicle-title">
+    <form data-resident-record="vehicle">
+      <h2 id="resident-vehicle-title">Add a vehicle</h2>
+      <label>Vehicle type<input name="vehicle_type" required maxlength="50" placeholder="e.g. Car"></label>
+      <label>Plate number<input name="vehicle_number" required maxlength="20"></label>
+      <label>Model <small>(optional)</small><input name="vehicle_model" maxlength="100"></label>
+      <label>Colour <small>(optional)</small><input name="vehicle_color" maxlength="50"></label>
+      <p class="resident-dialog-error" role="status"></p>
+      <div class="resident-dialog-actions"><button class="btn-secondary" type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="btn-primary" type="submit">Add vehicle</button></div>
+    </form>
+  </dialog>
   <div id="assignment-modal" class="modal-overlay">
       <div class="modal-box">
           <div class="modal-header">

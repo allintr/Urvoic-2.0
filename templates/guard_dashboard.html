@@ -6,17 +6,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ user.society_name or "Society" }} | Urvoic</title>
     
-    <link rel="stylesheet" href="/static/guard_dashboard.css">
+    <link rel="stylesheet" href="/static/guard_dashboard.css?v=workspace-1">
     
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="/static/workspace-icons.js?v=1" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
     
-    <script src="/static/guard_dashboard.js" defer></script>
+    <script src="/static/guard_dashboard.js?v=operations-2" defer></script>
     <link rel="stylesheet" href="/static/dashboard-interactions.css">
     <script src="/static/dashboard-interactions.js" defer></script>
     <link rel="icon" href="/static/urvoic-mark.png">
     <link rel="stylesheet" href="/static/workspace.css">
-    <script src="/static/workspace.js" defer></script>
+    <link rel="stylesheet" href="/static/role-operations.css?v=1">
+    <link rel="stylesheet" href="/static/authenticated-workspace.css?v=1">
+    <script src="/static/workspace.js?v=2" defer></script>
 </head>
 <body class="urvoic-dashboard workspace workspace--guard">
 <script>
@@ -31,7 +33,7 @@
         <div class="profile-pic-placeholder" style="background-color: var(--blue);">{{ user.full_name[0].upper() }}</div>
         <h4 class="profile-name">{{ user.full_name }}</h4>
         <p class="profile-flat">Guard</p>
-        <a onclick="showMyProfilePage()" class="btn-sidebar btn-view-profile">View Profile</a>
+        <a onclick="showMyProfilePage()" class="btn-sidebar btn-view-profile" data-workspace-view="my-profile-view">View Profile</a>
     </div>
     <div class="sidebar-links">
         <button type="button" class="btn-sidebar" onclick="showGuardDashboardPage()" data-workspace-view="guard-dashboard-view"><i data-lucide="layout-dashboard" aria-hidden="true"></i><span>Home</span></button>
@@ -74,7 +76,7 @@
         <img src="/static/urvoic-mark.png" alt="Urvoic Logo" class="brand-image" />
         <span class="brand-name">Urvoic</span>
       </a>
-      <span class="workspace-location"><i data-lucide="building-2" aria-hidden="true"></i>{{ user.society_name or "Business workspace" }}</span>
+      <span class="workspace-location"><i data-lucide="building-2" aria-hidden="true"></i>{{ user.society_name or "Gate workspace" }}</span>
       <div class="header-actions">
         <button type="button" class="icon-btn" aria-label="Announcements" data-announcement-trigger onclick="showGuardAnnouncements()">
             <i data-lucide="megaphone"></i><span class="announcement-dot" hidden aria-hidden="true"></span>
@@ -90,93 +92,43 @@
   </header>
 
   <div id="guard-dashboard-view" class="view-section active-view">
-      <main class="hero">
-        <div class="hero-inner">
-          <div class="workspace-welcome">
-            <p class="workspace-eyebrow">Gate overview</p>
-            <h1 class="hero-title">{{ user.society_name }}</h1>
-            <p class="hero-sub">Welcome back, {{ user.full_name }}.</p>
-          </div>
-          <div class="search-row">
-            <input id="heroSearchInput" class="search-input" placeholder="Search Visitors, Residents, Reports..." aria-label="Search" />
-            <button class="search-btn" aria-label="search-button" onclick="handleSearch()">
-              <i data-lucide="search" style="width: 18px; height: 18px;"></i>
-            </button>
-          </div>
-        </div>
-      </main>
-      
-      <section class="services-section">
-        <div class="container">
-          <h3 class="section-title">Gate operations</h3>
-          <div class="services-grid">
-            
-            <div class="service-card" role="button" tabindex="0" onclick="showVisitorLogPage()">
-              <div class="service-icon">
-                <i data-lucide="door-open" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i>
-              </div>
-              <div class="workspace-card-copy"><div class="service-label">Visitor Log</div><p>Review entry requests and visitor history</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
-            </div>
-            
-            <div class="service-card" role="button" tabindex="0" onclick="showGateStatusPage()">
-              <div class="service-icon">
-                <i data-lucide="shield-check" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i>
-              </div>
-              <div class="workspace-card-copy"><div class="service-label">Gate status</div><p>Manage gates and check expected arrivals</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
-            </div>
-    
-            <div class="service-card" role="button" tabindex="0" onclick="showShiftReportPage()">
-              <div class="service-icon">
-                <i data-lucide="clipboard-list" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i>
-              </div>
-              <div class="workspace-card-copy"><div class="service-label">Shift Report</div><p>Submit and review shift reports</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
-            </div>
-            
-            <div class="service-card" role="button" tabindex="0" onclick="showResidentsPage()">
-              <div class="service-icon">
-                <i data-lucide="book-user" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i>
-              </div>
-              <div class="workspace-card-copy"><div class="service-label">Residents</div><p>Find flats and resident contact details</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
-            </div>
-            
-          </div>
-        </div>
-      </section>
 
-      <section class="we-are-section">
-          <div class="container">
-              <div class="we-are-inner we-are-grid">
-                  
-                  <div class="we-are-left">
-                      <h4 class="we-are-title">We're Urvoic</h4>
-                      <img src="https://i.ibb.co/JwfKGWwJ/IMG-20251110-220238.jpg" alt="Horizontal community illustration" class="we-are-image" />
-                      
-                      <div class="mission-box">
-                          <h5 class="mission-title">Our Mission</h5>
-                          <p class="we-are-sub">A community based Society platform. A platform where people living in the same society can Connect, Communicate, Solve problems &amp; make better choices together.</p>
-                      </div>
-                  </div>
-                  
-                  <div class="we-are-right">
-                      
-                      <div class="rating-box">
-                          <h5 class="rating-title">Your satisfaction is our success</h5>
-                          <div class="star-rating-icons" id="urvoic-rating">
-                              <i data-lucide="star" data-rating="1"></i>
-                              <i data-lucide="star" data-rating="2"></i>
-                              <i data-lucide="star" data-rating="3"></i>
-                              <i data-lucide="star" data-rating="4"></i>
-                              <i data-lucide="star" data-rating="5"></i>
-                          </div>
-                          <p id="rating-message" class="rating-message-text">Click a star to rate us!</p>
-                      </div>
-                      
-                      </div>
-              </div>
+      <main class="ops-home">
+        <section class="ops-intro" aria-labelledby="guard-home-title">
+          <div><p class="ops-kicker">SECURITY OPERATIONS</p><h1 id="guard-home-title">Gate operations</h1><p>Manage visitor access and monitor today’s activity for {{ user.society_name }}.</p></div>
+          <button type="button" class="ops-primary" onclick="showVisitorLogPage(true)"><i data-lucide="plus" aria-hidden="true"></i> Record a visitor</button>
+        </section>
+        <div class="ops-metrics" aria-label="Guard overview"><button type="button" class="ops-metric" onclick="showVisitorLogPage()"><span>Awaiting permission</span><strong id="guard-kpi-pending">—</strong><small>Pending requests</small></button>
+<button type="button" class="ops-metric" onclick="showGateStatusPage()"><span>Approved arrivals</span><strong id="guard-kpi-expected">—</strong><small>Ready to check in</small></button>
+<button type="button" class="ops-metric" onclick="showVisitorLogPage()"><span>Entries today</span><strong id="guard-kpi-entries">—</strong><small>Recorded at the gate</small></button></div>
+        <div class="ops-columns">
+          <section class="ops-panel" aria-labelledby="guard-tool-title">
+            <header><p class="ops-kicker">WORKSTATION</p><h2 id="guard-tool-title">Gate tools</h2></header>
+            <div class="ops-action-list"><button type="button" onclick="showVisitorLogPage()"><i data-lucide="door-open" aria-hidden="true"></i><span><strong>Visitor log</strong><small>Request access, check in and review entries</small></span></button>
+<button type="button" onclick="showGateStatusPage()"><i data-lucide="shield-check" aria-hidden="true"></i><span><strong>Gate status</strong><small>Monitor gates and approved arrivals</small></span></button>
+<button type="button" onclick="showResidentsPage()"><i data-lucide="book-user" aria-hidden="true"></i><span><strong>Resident directory</strong><small>Find a resident by name, flat or phone</small></span></button>
+<button type="button" onclick="showShiftReportPage()"><i data-lucide="clipboard-list" aria-hidden="true"></i><span><strong>Shift reports</strong><small>Submit and review guard shift reports</small></span></button>
+<button type="button" onclick="showGuardAnnouncements()" data-announcement-trigger><i data-lucide="megaphone" aria-hidden="true"></i><span><strong>Announcements</strong><small>Read updates from the society team</small></span></button></div>
+          </section>
+          <aside class="ops-panel">
+            <header><p class="ops-kicker">QUICK ACCESS</p><h2>Find a tool</h2></header>
+            <form class="ops-search" id="guard-tool-search"><label for="heroSearchInput">Search this workspace</label>
+              <div><input id="heroSearchInput" class="form-input" type="search" placeholder="Search tools…" required><button type="submit" class="ops-primary">Go</button></div>
+            </form>
+            <h3 class="ops-list-heading">This session</h3>
+            <ul class="activity-list ops-timeline" id="guard-session-activity" aria-live="polite"><li id="guard-activity-empty">No actions recorded in this session.</li></ul>
+          </aside>
+        </div>
+        <details class="ops-support">
+          <summary>About Urvoic and platform feedback</summary>
+          <p>Urvoic connects residents, society teams and local service providers in one place.</p>
+          <div id="urvoic-rating" class="star-rating-icons" aria-label="Rate Urvoic">
+            {% for rating in range(1,6) %}<button type="button" class="ops-star" data-rating="{{ rating }}" aria-label="Rate Urvoic {{ rating }} out of 5"><i data-lucide="star"></i></button>{% endfor %}
           </div>
-      </section>
+          <p id="rating-message" class="rating-message-text" role="status">Choose a rating to share feedback.</p>
+        </details>
+      </main>
   </div>
-  
   <div id="visitor-log-view" class="view-section">
       <main class="page-main">
         <div class="container">
@@ -186,9 +138,9 @@
                 <div><h1 class="page-title">Visitor Log</h1><p class="page-subtitle">Request permission for visitor entry</p></div>
             </div>
             
-            <div class="page-card" style="background: var(--dashboard-bg);">
+            <div class="ops-subgrid"><section class="page-card ops-feature">
                 <form id="check-in-form">
-                    <h3 style="margin-top:0;">Visitor Entry Form</h3>
+                    <h3 style="margin-top:0;">New arrival</h3>
                     <div class="form-group">
                         <label for="visitor-name">Visitor Name</label>
                         <input type="text" id="visitor-name" class="form-input" placeholder="e.g., Rohan Sharma" required>
@@ -224,17 +176,19 @@
                         Ask Permission
                     </button>
                 </form>
-            </div>
-            
-            <h2 class="feed-title">Pending Permissions</h2>
+            </section>
+            <section class="page-card ops-feature">
+              <div class="ops-section-header"><h2 class="feed-title">Access queue</h2><button type="button" id="guard-refresh-visitors" class="ops-secondary">Refresh</button></div>
+              <p class="ops-caption">Only visitors with valid permission can be checked in.</p>
             <div class="member-list" id="pending-permissions-list">
                 <p style="text-align:center;color:#999;padding:20px;">Loading pending permissions...</p>
             </div>
 
-            <h2 class="feed-title">Recent Visitor History</h2>
+            </section></div><section class="page-card ops-feature">
+            <h2 class="feed-title">Recent entries and decisions</h2>
             <div class="member-list" id="admin-visitor-log-list">
                 <p style="text-align:center;color:#999;padding:20px;">Loading visitor history...</p>
-            </div>
+            </div></section>
         </div>
       </main>
   </div>
@@ -275,9 +229,9 @@
                 <div><h1 class="page-title">Shift Report</h1><p class="page-subtitle">Submit your end-of-shift report</p></div>
             </div>
             
-            <form id="shift-report-form">
+            <form id="shift-report-form" class="ops-subgrid ops-subgrid--shift">
                 <div class="page-card">
-                    <h3 style="margin-top:0;">A. Shift Details</h3>
+                    <h3 style="margin-top:0;">Shift details</h3>
                     <ul class="profile-details-list">
                         <li class="profile-detail-item">
                             <div class="profile-detail-info"><span class="profile-detail-label">Guard Name</span><span class="profile-detail-value" id="shift-guard-name">{{ user.full_name }}</span></div>
@@ -294,13 +248,13 @@
                         </li>
                         <li class="profile-detail-item">
                             <div class="profile-detail-info" style="width: 100%;">
-                                <label for="shift-start" class="profile-detail-label">Shift Start Time</label>
+                                <label for="shift-start" class="profile-detail-label">Shift Start Time (IST)</label>
                                 <input type="datetime-local" id="shift-start" class="form-input" style="margin-bottom: 0;" required>
                             </div>
                         </li>
                         <li class="profile-detail-item">
                             <div class="profile-detail-info" style="width: 100%;">
-                                <label for="shift-end" class="profile-detail-label">Shift End Time</label>
+                                <label for="shift-end" class="profile-detail-label">Shift End Time (IST)</label>
                                 <input type="datetime-local" id="shift-end" class="form-input" style="margin-bottom: 0;" required>
                             </div>
                         </li>
@@ -308,7 +262,7 @@
                 </div>
                 
                 <div class="page-card">
-                    <h3 style="margin-top:0;">B. Visitor Summary (Auto-Calculated)</h3>
+                    <h3 style="margin-top:0;">Today’s visitor summary</h3>
                     <ul class="profile-details-list">
                         <li class="profile-detail-item">
                             <div class="profile-detail-info"><span class="profile-detail-label">Total Visitors Entered</span><span class="profile-detail-value" id="total-visitors-entered">0</span></div>
@@ -317,10 +271,10 @@
                             <div class="profile-detail-info"><span class="profile-detail-label">Total Visitors Left</span><span class="profile-detail-value" id="total-visitors-left">0</span></div>
                         </li>
                         <li class="profile-detail-item">
-                            <div class="profile-detail-info"><span class="profile-detail-label">Visitors Still Inside</span><span class="profile-detail-value" id="visitors-inside" style="color: var(--pending-red);">0</span></div>
+                            <div class="profile-detail-info"><span class="profile-detail-label">Recorded without an exit</span><span class="profile-detail-value" id="visitors-inside" style="color: var(--pending-red);">0</span></div>
                         </li>
                         <li class="profile-detail-item">
-                            <div class="profile-detail-info"><span class="profile-detail-label">Maintenance Visitors Today</span><span class="profile-detail-value" id="maintenance-visitors">0</span></div>
+                            <div class="profile-detail-info"><span class="profile-detail-label">Service Visitors Today</span><span class="profile-detail-value" id="maintenance-visitors">0</span></div>
                         </li>
                         <li class="profile-detail-item">
                             <div class="profile-detail-info"><span class="profile-detail-label">Delivery Visitors Today</span><span class="profile-detail-value" id="delivery-visitors">0</span></div>
@@ -329,7 +283,7 @@
                 </div>
                 
                 <div class="page-card">
-                    <h3 style="margin-top:0;">C. Gate Events / Notes</h3>
+                    <h3 style="margin-top:0;">Gate events and notes</h3>
                     <div class="form-group">
                         <label for="gate-status-notes">Gate Status (Open/Closed, Reasons)</label>
                         <textarea id="gate-status-notes" class="form-input" rows="3" placeholder="e.g., Gate B was closed from 2 PM to 3 PM for water tanker entry."></textarea>
@@ -347,6 +301,10 @@
                     </button>
                 </div>
             </form>
+            <section class="page-card ops-feature">
+                <h2 class="feed-title">Submitted reports</h2>
+                <div id="shift-history-list" class="member-list" aria-live="polite"><p>Loading shift reports…</p></div>
+            </section>
 
         </div>
       </main>
@@ -397,7 +355,7 @@
                       <img id="guard-profile-pic" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3C/svg%3E" style="width: 120px; height: 120px; border-radius: 50%; object-fit: cover; display: none;">
                       <div id="guard-pic-placeholder" class="profile-pic-placeholder" style="width: 120px; height: 120px; font-size: 48px; margin-bottom: 16px; background-color: var(--blue); color: white;">S</div>
                       <input type="file" id="guard-photo-input" accept="image/*" style="display: none;">
-                      <button type="button" class="profile-edit-btn" onclick="document.getElementById('guard-photo-input').click()">
+                      <button type="button" class="profile-edit-btn" aria-label="Upload profile photo" onclick="document.getElementById('guard-photo-input').click()">
                           <i data-lucide="camera"></i>
                       </button>
                     <button type="button" class="photo-remove-btn" data-remove-profile-photo aria-label="Remove profile photo">Remove photo</button>

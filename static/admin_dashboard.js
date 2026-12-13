@@ -21,6 +21,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initMaintenancePage();
     initPaymentsPage();
     initProfileEdit();
+    initAdminRecords();
     initVisitorLogPage();
     initVisitorPageTabs();
     initLogout();
@@ -49,31 +50,18 @@ function initChatInput() {
 }
 
 function initBackButtonHandling() {
-    window.history.pushState({ view: 'admin-dashboard-view' }, '', window.location.pathname);
-    
-    window.addEventListener('popstate', (event) => {
-        if (event.state && event.state.view) {
-            if (event.state.view === 'admin-dashboard-view' && currentView === 'admin-dashboard-view') {
-                showLogoutConfirmation();
-                window.history.pushState({ view: 'admin-dashboard-view' }, '', window.location.pathname);
-            } else {
-                navigateToView(event.state.view, false);
-            }
-        } else {
-            showLogoutConfirmation();
-            window.history.pushState({ view: currentView }, '', window.location.pathname);
-        }
+    history.replaceState({view:'admin-dashboard-view'}, '', location.pathname);
+    addEventListener('popstate', ({state}) => {
+        if (state?.view && document.getElementById(state.view)) navigateToView(state.view, false);
     });
 }
-
-function showLogoutConfirmation() {
-    if (confirm('Do you want to logout or exit?')) {
-        fetch('/api/logout', {method: 'POST'})
-            .then(() => { window.location.href = '/'; })
-            .catch(err => showToast('Logout failed', 'error'));
-    }
+async function logoutFromAdmin() {
+    try {
+        const response = await fetch('/api/logout', {method:'POST'});
+        if (!response.ok && response.status !== 401) throw new Error();
+        location.assign('/');
+    } catch { showToast('Could not sign out. Please try again.', 'error'); }
 }
-
 function navigateToView(viewId, addToHistory = true) {
     const allViews = document.querySelectorAll('.view-section');
     allViews.forEach(view => view.classList.remove('active-view'));
@@ -106,7 +94,7 @@ function loadAdminDashboardData() {
                 if (residentCount) residentCount.textContent = data.residents || 0;
                 if (pendingRequests) pendingRequests.textContent = data.pending_requests || 0;
                 if (visitorsCount) visitorsCount.textContent = data.visitors_today || 0;
-                if (duesCollected) duesCollected.textContent = '₹' + (data.dues_collected || 0);
+                if (duesCollected) duesCollected.textContent = new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(data.dues_collected || 0);
             }
         })
         .catch(err => console.log('Stats loaded with defaults'));
@@ -196,9 +184,7 @@ function initLogout() {
     if (logoutBtn) {
         logoutBtn.addEventListener('click', (e) => {
             e.preventDefault();
-            fetch('/api/logout', {method: 'POST'})
-            .then(() => { window.location.href = '/'; })
-            .catch(err => showToast('Logout failed', 'error'));
+            logoutFromAdmin();
         });
     }
 }
@@ -210,79 +196,20 @@ function showToast(message, type) {
 }
 
 function initRating() {
-    const ratingContainer = document.getElementById('urvoic-rating');
-    if (!ratingContainer) return; 
-    const ratingMessage = document.getElementById('rating-message');
-    
-    const messages = {
-        1: "Oh no! We'll work hard to improve.",
-        2: "We appreciate your honest feedback.",
-        3: "Thank you! We aim for better.",
-        4: "Great to hear! We are close to perfect.",
-        5: "Fantastic! Your 5-star rating makes our day!",
-    };
-
-    function setupStarListeners() {
-        const stars = ratingContainer.querySelectorAll('svg');
-        if (stars.length === 0) {
-            setTimeout(setupStarListeners, 100);
-            return;
-        }
-        
-        stars.forEach((star, idx) => {
-            star.style.cursor = 'pointer';
-            star.addEventListener('click', () => {
-                const clickedRating = idx + 1;
-                stars.forEach((s, i) => {
-                    if (i < clickedRating) {
-                        s.setAttribute('fill', '#ff8c00');
-                        s.setAttribute('stroke', '#ff8c00');
-                    } else {
-                        s.setAttribute('fill', 'none');
-                        s.setAttribute('stroke', '#ccc');
-                    }
-                    s.style.pointerEvents = 'none';
-                });
-                if (ratingMessage) ratingMessage.textContent = messages[clickedRating];
-                
-                fetch('/api/rating', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ rating: clickedRating })
-                })
-                .then(res => res.json())
-                .then(data => {
-                    if (data.success) {
-                        showToast('Thank you for your rating!', 'success');
-                        if (ratingMessage) ratingMessage.textContent = 'Thank you for rating Urvoic!';
-                    } else {
-                        showToast('Failed to submit rating', 'error');
-                    }
-                })
-                .catch(err => showToast('Error submitting rating', 'error'));
-            });
-            
-            star.addEventListener('mouseover', () => {
-                stars.forEach((s, i) => {
-                    if (i <= idx) {
-                        s.setAttribute('stroke', '#ff8c00');
-                    } else {
-                        s.setAttribute('stroke', '#ccc');
-                    }
-                });
-            });
-            
-            star.addEventListener('mouseout', () => {
-                stars.forEach(s => {
-                    if (s.getAttribute('fill') !== '#ff8c00') {
-                        s.setAttribute('stroke', '#ccc');
-                    }
-                });
-            });
-        });
-    }
-    
-    setupStarListeners();
+    const form = document.getElementById('admin-feedback-form');
+    if (!form) return;
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const button = form.querySelector('button[type="submit"]');
+        if (button.disabled) return;
+        const status = document.getElementById('admin-feedback-status');
+        button.disabled = true;
+        try {
+            await adminRequest('/api/rating', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({rating:Number(new FormData(form).get('rating'))})});
+            status.textContent = 'Your rating was submitted.';
+            form.querySelector('fieldset').disabled = true;
+        } catch(error) { status.textContent = error.message || 'Rating could not be submitted.'; button.disabled = false; }
+    });
 }
 
 function initSidebar() {
@@ -349,14 +276,12 @@ function initAnnouncementPage() {
     showFormBtn.addEventListener('click', () => {
         form.style.display = 'block';
         showFormBtn.style.display = 'none'; 
-        form.after(pastSection);
         form.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
     
     cancelBtn.addEventListener('click', () => {
         form.style.display = 'none';
         showFormBtn.style.display = 'inline-flex'; 
-        createBtnRow.before(pastSection);
     });
 }
 
@@ -577,22 +502,53 @@ if (markPaidModal) {
     });
 }
 
-function openAssignWorkModal(serviceName, businessId) {
-    if (!assignWorkModal) return;
-    document.getElementById('assign-work-service-name').innerText = serviceName;
-    assignWorkModal.dataset.businessId = businessId || '';
+async function adminRequest(url, options) {
+    const response = await fetch(url, options);
+    const data = await response.json();
+    if (!response.ok || !data.success) throw new Error(data.message);
+    return data;
+}
+async function openAssignWorkModal(serviceName, businessId) {
+    if (!assignWorkModal || !Number.isInteger(businessId)) return;
+    const select = document.getElementById('assign-work-request');
+    const status = document.getElementById('assign-work-status');
+    const save = document.getElementById('save-assign-work-btn');
+    document.getElementById('assign-work-service-name').textContent = serviceName;
+    assignWorkModal.dataset.businessId = String(businessId);
     assignWorkModal.classList.add('active');
+    select.replaceChildren(new Option('Choose a request', ''));
+    save.disabled = true;
+    status.textContent = 'Loading open maintenance requests…';
+    try {
+        const data = await adminRequest('/api/maintenance-requests?type=public&status=pending');
+        if (assignWorkModal.dataset.businessId !== String(businessId)) return;
+        const tasks = data.requests.filter(item => !item.assigned_business_id);
+        for (const item of tasks) select.add(new Option(item.title, String(item.id)));
+        status.textContent = tasks.length ? '' : 'No unassigned public requests are waiting for a provider.';
+    } catch (error) { status.textContent = error.message || 'Unable to load maintenance requests.'; }
 }
 if (assignWorkModal) {
-    document.getElementById('save-assign-work-btn').addEventListener('click', () => {
-        assignWorkModal.classList.remove('active');
-        showToast('Work Assigned!', 'success');
+    const select = document.getElementById('assign-work-request');
+    const save = document.getElementById('save-assign-work-btn');
+    select.addEventListener('change', () => { save.disabled = !select.value; });
+    save.addEventListener('click', async () => {
+        const id = Number(select.value), business = Number(assignWorkModal.dataset.businessId);
+        if (!id || !business || save.disabled) return;
+        save.disabled = true;
+        const status = document.getElementById('assign-work-status');
+        status.textContent = 'Assigning request…';
+        try {
+            await adminRequest('/api/maintenance-requests/' + id + '/assign', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({business_id:business})});
+            assignWorkModal.classList.remove('active');
+            showToast('Maintenance request assigned.', 'success');
+            loadMaintenanceRequests();
+        } catch (error) { status.textContent = error.message || 'Could not assign the request.'; save.disabled = false; }
     });
     document.getElementById('cancel-assign-work-btn').addEventListener('click', () => {
         assignWorkModal.classList.remove('active');
+        delete assignWorkModal.dataset.businessId;
     });
 }
-
 const pageData = {
     about: { title: "About Us", subtitle: "Building better communities together", content: `<p>Urvoic is dedicated to connecting neighbors.</p>` },
     contact: { title: "Contact Us", subtitle: "We'd love to hear from you", content: `<p>Email us at support@urvoic.com</p>` },
@@ -617,7 +573,10 @@ function handleSearch() {
     else if (query.includes('payment')) { showPaymentsPage(); } 
     else if (query.includes('announcement')) { showAnnouncementPage(); } 
     else if (query.includes('chat')) { showResidentsChatPage(); } 
-    else { showToast('No page found for "' + query + '"', 'success'); }
+    else if (query.includes('guard')) { showManageMembersPage('guards'); }
+    else if (/business|service|provider/.test(query)) { showManageMembersPage('services'); }
+    else if (query.includes('profile')) { showMyProfilePage(); }
+    else { showToast('No workspace page matches that search.', 'info'); }
 }
 
 const allViews = document.querySelectorAll('.view-section');
@@ -656,39 +615,16 @@ function showManageMembersPage(tabName = 'residents') {
     loadApprovedMembers();
 }
 
-function loadPendingMembers() {
-    loadApprovalRequests();
-    
-    fetch('/api/admin/residents/pending')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                displayPendingResidents(data.pending_residents || []);
-            }
-        })
-        .catch(err => console.log('Error loading pending residents'));
-    
-    fetch('/api/admin/guards/pending')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                displayPendingGuards(data.pending_guards || []);
-            }
-        })
-        .catch(err => console.log('Error loading pending guards'));
+async function loadPendingMembers() {
+    const results = await Promise.allSettled(['/api/admin/approval-requests','/api/admin/residents/pending','/api/admin/guards/pending'].map(path => adminRequest(path)));
+    const joins = results[0].value?.requests || [], residents = results[1].value?.pending_residents || [], guards = results[2].value?.pending_guards || [];
+    const ids = new Set([...residents,...guards].map(member => Number(member.id)));
+    const lists = [['approval-requests-list',displayApprovalRequests,joins.filter(join => !ids.has(Number(join.requester_id)))],['pending-residents-list',displayPendingResidents,residents],['pending-guards-list',displayPendingGuards,guards]];
+    lists.forEach(([target,render,values],i) => {
+        if (results[i].status === 'fulfilled') render(values);
+        else document.getElementById(target).textContent = 'Could not load requests. Reopen Members to retry.';
+    });
 }
-
-function loadApprovalRequests() {
-    fetch('/api/admin/approval-requests')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                displayApprovalRequests(data.requests || []);
-            }
-        })
-        .catch(err => console.log('Error loading approval requests'));
-}
-
 function loadApprovedMembers() {
     fetch('/api/admin/residents/all')
         .then(res => res.json())
@@ -723,7 +659,7 @@ function displayPendingResidents(residents) {
     if (!container) return;
     
     if (residents.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No pending resident requests</p>';
+        container.innerHTML = '<p class="member-empty">No pending resident requests.</p>';
         return;
     }
     
@@ -752,7 +688,7 @@ function displayPendingGuards(guards) {
     if (!container) return;
     
     if (guards.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No pending guard requests</p>';
+        container.innerHTML = '<p class="member-empty">No pending guard requests.</p>';
         return;
     }
     
@@ -781,7 +717,7 @@ function displayApprovalRequests(requests) {
     if (!container) return;
     
     if (requests.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No pending join requests</p>';
+        container.innerHTML = '<p class="member-empty">No pending join requests.</p>';
         return;
     }
     
@@ -812,7 +748,7 @@ function displayApprovedResidents(residents) {
     const filteredResidents = residents.filter(r => r.user_type === 'resident' && r.role !== 'guard');
     
     if (filteredResidents.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No residents yet</p>';
+        container.innerHTML = '<p class="member-empty">No residents yet.</p>';
         return;
     }
     
@@ -828,7 +764,7 @@ function displayApprovedResidents(residents) {
                 </div>
             </div>
             <div class="member-actions">
-                ${r.role !== 'admin' ? `<button class="btn-primary" onclick="promoteResident(${Number(r.id)})" style="font-size:12px;padding:6px 12px;">Promote to Admin</button>` : `<button class="btn-secondary" onclick="demoteAdmin(${Number(r.id)})" style="font-size:12px;padding:6px 12px;">Demote to Resident</button>`}
+                ${r.role !== 'admin' ? `<button type="button" class="btn-secondary" onclick="promoteResident(${Number(r.id)})">Promote to admin</button>` : (r.is_main_admin || Number(r.id) === Number(window.currentUserId) ? '' : `<button type="button" class="btn-secondary" onclick="demoteAdmin(${Number(r.id)})">Demote to resident</button>`)}
             </div>
         </div>
     `;}).join('');
@@ -840,7 +776,7 @@ function displayApprovedGuards(guards) {
     if (!container) return;
     
     if (guards.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No guards yet</p>';
+        container.innerHTML = '<p class="member-empty">No guards yet.</p>';
         return;
     }
     
@@ -1141,6 +1077,7 @@ function sendChatMessage() {
 
 function showMyProfilePage() { 
     navigateToView('my-profile-view');
+    loadAdminRecords();
     loadMyProfileData();
 }
 
@@ -1854,7 +1791,7 @@ function displayApprovedBusinesses(businesses) {
     if (!container) return;
     
     if (!businesses || businesses.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No registered businesses</p>';
+        container.innerHTML = '<p class="member-empty">No registered businesses.</p>';
         return;
     }
     
@@ -1900,6 +1837,47 @@ function promptCreateChatGroup() {
     .catch(err => showToast('Error creating group', 'error'));
 }
 
+const adminRecordConfig = {
+    family:{url:'/api/family-members', key:'family_members', label:item => item.name + ' · ' + item.relationship},
+    vehicle:{url:'/api/vehicles', key:'vehicles', label:item => item.vehicle_number + ' · ' + item.vehicle_type}
+};
+function initAdminRecords() {
+    for (const form of document.querySelectorAll('[data-admin-record]')) form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const kind = form.dataset.adminRecord, button = form.querySelector('[type="submit"]'), status = form.querySelector('[role="status"]');
+        const values = Object.fromEntries(Array.from(new FormData(form), ([k,v]) => [k,v.trim()]));
+        if (button.disabled || Object.values(values).some(value => !value)) return;
+        button.disabled = true;
+        try {
+            await adminRequest(adminRecordConfig[kind].url, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});
+            form.reset(); status.textContent = ''; form.closest('dialog').close(); loadAdminRecords(kind);
+        } catch (error) { status.textContent = error.message || 'Could not save the record.'; }
+        finally { button.disabled = false; }
+    });
+}
+async function loadAdminRecords(only) {
+    for (const [kind, config] of Object.entries(adminRecordConfig)) {
+        if (only && only !== kind) continue;
+        const list = document.getElementById('admin-'+kind+'-records');
+        try {
+            const data = await adminRequest(config.url);
+            const rows = data[config.key];
+            list.replaceChildren();
+            if (!rows.length) list.append(Object.assign(document.createElement('li'),{textContent:'No records yet.'}));
+            for (const item of rows) {
+                const row = document.createElement('li'), name = document.createElement('span'), remove = document.createElement('button');
+                name.textContent = config.label(item); remove.type = 'button'; remove.className = 'btn-secondary'; remove.textContent = 'Remove'; remove.setAttribute('aria-label','Remove '+config.label(item));
+                remove.addEventListener('click', async () => {
+                    if (!confirm('Remove this record?')) return;
+                    remove.disabled = true;
+                    try { await adminRequest(config.url+'/'+Number(item.id),{method:'DELETE'}); loadAdminRecords(kind); }
+                    catch (error) { remove.disabled = false; showToast(error.message || 'Could not remove the record.', 'error'); }
+                });
+                row.append(name,remove); list.append(row);
+            }
+        } catch { list.replaceChildren(Object.assign(document.createElement('li'),{textContent:'Could not load records.'})); }
+    }
+}
 function loadMyProfileData() {
     fetch('/api/current-user')
         .then(res => res.json())
@@ -1961,25 +1939,6 @@ function navigateToInfo(pageKey) {
         window.scrollTo(0, 0);
     }
 }
-// Load real dashboard stats from database
-function loadDashboardStats() {
-    fetch('/api/admin/stats')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                document.getElementById('resident-count').textContent = data.residents;
-                document.getElementById('pending-requests').textContent = data.pending_requests;
-                document.getElementById('visitors-count').textContent = data.visitors_today;
-                document.getElementById('dues-collected').textContent = '₹' + data.dues_collected.toLocaleString('en-IN');
-            }
-        })
-        .catch(err => console.log('Stats loaded with defaults'));
-}
-
-// Load stats on page load
-window.addEventListener('load', loadDashboardStats);
-
-
 async function loadPlatformBills() {
     const region = document.getElementById('admin-platform-bills');
     const currency = new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR'});

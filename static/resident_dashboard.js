@@ -44,7 +44,10 @@ function initBackButtonHandling() {
 function showLogoutConfirmation() {
     if (confirm('Do you want to logout or exit?')) {
         fetch('/api/logout', {method: 'POST'})
-            .then(() => { window.location.href = '/'; })
+            .then(response => {
+                if (!response.ok && response.status !== 401) throw new Error('Logout failed');
+                window.location.href = '/';
+            })
             .catch(err => showToast('Logout failed', 'error'));
     }
 }
@@ -52,6 +55,7 @@ function showLogoutConfirmation() {
 function navigateToView(viewId, addToHistory = true) {
     if (viewId !== 'individual-chat-view' && currentChatGroupId) {
         clearInterval(chatRefreshInterval);
+        chatRefreshInterval = null;
         residentSocket?.emit('leave_chat_group', {group_id: currentChatGroupId});
         currentChatGroupId = null;
     }
@@ -82,7 +86,7 @@ function loadActivityLogs() {
         .then(res => res.json())
         .then(data => {
             if (data.success && data.activities) {
-                const list = document.querySelector('.activity-list');
+                const list = document.getElementById('resident-activity-list');
                 if (list && data.activities.length > 0) {
                     list.innerHTML = data.activities.slice(0, 5).map(act => {
                         const statusClass = getStatusClass(act.action || '');
@@ -111,80 +115,37 @@ function getTimeAgo(date) {
     return Math.floor(seconds / 86400) + ' days ago';
 }
 
+function paintResidentStars(container, selected) {
+    container.querySelectorAll('button').forEach(button => {
+        const score = Number(button.dataset.rating || button.dataset.value);
+        button.classList.toggle('is-filled', score <= selected);
+        button.setAttribute('aria-pressed', String(score === selected));
+    });
+}
+
 function initRatingStars() {
-    const ratingContainer = document.getElementById('urvoic-rating');
-    if (!ratingContainer) return;
-    const ratingMsg = document.getElementById('rating-message');
-    
-    const messages = {
-        1: "We'll work hard to improve.",
-        2: "Thank you for your feedback.",
-        3: "Thank you! We aim for better.",
-        4: "Great! We are close to perfect.",
-        5: "Fantastic! Your 5-star rating makes our day!"
-    };
-    
-    function setupStarListeners() {
-        const stars = ratingContainer.querySelectorAll('svg');
-        if (stars.length === 0) {
-            setTimeout(setupStarListeners, 100);
-            return;
+    const container = document.getElementById('urvoic-rating');
+    const status = document.getElementById('rating-message');
+    container?.addEventListener('click', async event => {
+        const button = event.target.closest('button[data-rating]');
+        if (!button || button.disabled) return;
+        const buttons = [...container.querySelectorAll('button')];
+        buttons.forEach(item => { item.disabled = true; });
+        try {
+            const response = await fetch('/api/rating', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({rating: Number(button.dataset.rating)})
+            });
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.message);
+            paintResidentStars(container, Number(button.dataset.rating));
+            status.textContent = 'Thank you for your feedback.';
+        } catch (error) {
+            status.textContent = error.message || 'Could not submit your rating. Please try again.';
+        } finally {
+            buttons.forEach(item => { item.disabled = false; });
         }
-        
-        stars.forEach((star, idx) => {
-            star.style.cursor = 'pointer';
-            star.addEventListener('click', () => {
-                const clickedRating = idx + 1;
-                stars.forEach((s, i) => {
-                    if (i < clickedRating) {
-                        s.setAttribute('fill', '#ff8c00');
-                        s.setAttribute('stroke', '#ff8c00');
-                    } else {
-                        s.setAttribute('fill', 'none');
-                        s.setAttribute('stroke', '#ccc');
-                    }
-                    s.style.pointerEvents = 'none';
-                });
-                if (ratingMsg) ratingMsg.textContent = messages[clickedRating];
-                
-                fetch('/api/rating', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ rating: clickedRating })
-                })
-                .then(res => res.json())
-                .then(data => {
-                    if (data.success) {
-                        showToast('Thank you for your rating!', 'success');
-                        if (ratingMsg) ratingMsg.textContent = 'Thank you for rating Urvoic!';
-                    } else {
-                        showToast('Failed to submit rating', 'error');
-                    }
-                })
-                .catch(err => showToast('Error submitting rating', 'error'));
-            });
-            
-            star.addEventListener('mouseover', () => {
-                stars.forEach((s, i) => {
-                    if (i <= idx) {
-                        s.setAttribute('stroke', '#ff8c00');
-                    } else {
-                        s.setAttribute('stroke', '#ccc');
-                    }
-                });
-            });
-            
-            star.addEventListener('mouseout', () => {
-                stars.forEach(s => {
-                    if (s.getAttribute('fill') !== '#ff8c00') {
-                        s.setAttribute('stroke', '#ccc');
-                    }
-                });
-            });
-        });
-    }
-    
-    setupStarListeners();
+    });
 }
 
 function loadMyProfileData() {
@@ -289,86 +250,60 @@ function loadVehicles() {
         .catch(err => console.log('Error loading vehicles'));
 }
 
-function showAddFamilyMemberForm() {
-    const name = prompt('Family member name:');
-    if (!name) return;
-    const relationship = prompt('Relationship (e.g., Wife, Son, Daughter, Mother):');
-    if (!relationship) return;
-    const age = prompt('Age (optional):');
-    const phone = prompt('Phone (optional):');
-    
-    fetch('/api/family-members', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            name: name,
-            relationship: relationship,
-            age: age ? parseInt(age) : null,
-            phone: phone || null
-        })
-    })
-    .then(res => res.json())
-    .then(data => {
-        if (data.success) {
-            showToast('Family member added!', 'success');
-            loadFamilyMembers();
-        } else {
-            showToast(data.message || 'Failed to add family member', 'error');
-        }
-    });
+function openResidentRecordDialog(id) {
+    const dialog = document.getElementById(id);
+    dialog.querySelector('form').reset();
+    dialog.querySelector('[role="status"]').textContent = '';
+    dialog.showModal();
 }
+function showAddFamilyMemberForm() { openResidentRecordDialog('resident-family-dialog'); }
+function showAddVehicleForm() { openResidentRecordDialog('resident-vehicle-dialog'); }
 
-function deleteFamilyMember(memberId) {
-    if (!confirm('Remove this family member?')) return;
-    fetch(`/api/family-members/${memberId}`, { method: 'DELETE' })
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                showToast('Family member removed!', 'success');
-                loadFamilyMembers();
-            }
+async function saveResidentRecord(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const btn = form.querySelector('button[type="submit"]');
+    if (btn.disabled) return;
+    const family = form.dataset.residentRecord === 'family';
+    const fields = Object.fromEntries(new FormData(form));
+    for (const field of Object.keys(fields)) fields[field] = fields[field].trim();
+    if (family) fields.age = fields.age ? Number(fields.age) : null;
+    const status = form.querySelector('[role="status"]');
+    status.textContent = '';
+    btn.disabled = true;
+    try {
+        const response = await fetch(family ? '/api/family-members' : '/api/vehicles', {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(fields)
         });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message);
+        form.closest('dialog').close();
+        (family ? loadFamilyMembers : loadVehicles)();
+        showToast(family ? 'Family member added.' : 'Vehicle added.', 'success');
+    } catch (error) {
+        status.textContent = error.message || 'Could not save this record. Try again.';
+    } finally {
+        btn.disabled = false;
+    }
 }
 
-function showAddVehicleForm() {
-    const type = prompt('Vehicle Type (Car/Bike/Scooter):');
-    if (!type) return;
-    const number = prompt('Vehicle Number (Plate):');
-    if (!number) return;
-    const model = prompt('Model (optional):');
-    const color = prompt('Color (optional):');
-    
-    fetch('/api/vehicles', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            vehicle_type: type,
-            vehicle_number: number,
-            vehicle_model: model || null,
-            vehicle_color: color || null
-        })
-    })
-    .then(res => res.json())
-    .then(data => {
-        if (data.success) {
-            showToast('Vehicle added!', 'success');
-            loadVehicles();
-        } else {
-            showToast(data.message || 'Failed to add vehicle', 'error');
-        }
-    });
+async function removeResidentRecord(path, label, reload) {
+    if (!confirm(`Remove this ${label}?`)) return;
+    try {
+        const response = await fetch(path, {method: 'DELETE'});
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message);
+        reload();
+        showToast('Removed.', 'success');
+    } catch (error) {
+        showToast(error.message || `Could not remove this ${label}.`, 'error');
+    }
 }
-
-function deleteVehicle(vehicleId) {
-    if (!confirm('Remove this vehicle?')) return;
-    fetch(`/api/vehicles/${vehicleId}`, { method: 'DELETE' })
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                showToast('Vehicle removed!', 'success');
-                loadVehicles();
-            }
-        });
+function deleteFamilyMember(id) {
+    removeResidentRecord(`/api/family-members/${id}`, 'family member', loadFamilyMembers);
+}
+function deleteVehicle(id) {
+    removeResidentRecord(`/api/vehicles/${id}`, 'vehicle', loadVehicles);
 }
 
 // --- Global Data State for Assignments ---
@@ -391,15 +326,15 @@ const pageData = {
         title: "Contact Us",
         subtitle: "We'd love to hear from you",
         content: `<p>Have questions or need support? Reach out to us!</p>
-                  <form onsubmit="handleFormSubmit(event, 'Message Sent!')" style="display:flex; flex-direction:column; gap:15px; max-width:400px;">
-                    <input type="text" class="form-input" placeholder="Your Name" required>
-                    <input type="email" class="form-input" placeholder="Your Email" required>
-                    <textarea class="form-input" rows="4" placeholder="How can we help?" required></textarea>
+                  <form onsubmit="submitResidentContact(event)" style="display:flex; flex-direction:column; gap:15px; max-width:400px;">
+                    <input type="text" class="form-input" placeholder="Your Name" name="name" aria-label="Your name" maxlength="100" required>
+                    <input type="email" class="form-input" placeholder="Your Email" name="email" aria-label="Your email" maxlength="120" required>
+                    <textarea class="form-input" rows="4" placeholder="How can we help?" name="message" aria-label="Your message" maxlength="3000" required></textarea>
                     <button type="submit" class="form-submit-btn">Send Message</button>
                   </form>
                   <div style="margin-top:20px;">
-                    <strong>Email:</strong> support@urvoic.com<br>
-                    <strong>Phone:</strong> +91 123 456 7890
+                    <strong>Email:</strong> <a href="mailto:urvoiccontact@gmail.com">urvoiccontact@gmail.com</a><br>
+                    <strong>Phone:</strong> <a href="tel:+918750416383">+91 8750416383</a>
                   </div>`
     },
     help: {
@@ -478,7 +413,6 @@ function showDashboardPage() {
 function showMaintenancePage() {
     navigateToView('maintenance-view');
     loadResidentMaintenanceRequests();
-    renderPublicRequests();
 }
 
 function showReviewPage() {
@@ -660,7 +594,7 @@ function displayResidentVisitors(visitors) {
     container.innerHTML = visitors.map(v => {
         const date = v.entry_time ? new Date(v.entry_time) : null;
         const dateStr = date ? window.urvoicTimestamp(v.entry_time) : (v.expected_date ? `${v.expected_date} ${v.expected_time || ''}`.trim() : 'Awaiting check-in');
-        const statusClass = v.permission_status === 'approved' || v.permission_status === 'allowed' ? 'status-approved' : (v.permission_status === 'pending' ? 'status-pending' : 'status-denied');
+        const statusClass = ['approved','allowed','pre-approved'].includes(v.permission_status) ? 'status-approved' : (v.permission_status === 'pending' ? 'status-pending' : 'status-denied');
         const name = v.visitor_name || 'Visitor';
         
         return `
@@ -749,42 +683,28 @@ function loadResidentAnnouncements() {
     window.urvoicAnnouncements.open();
 }
 
-function displayBusinessesForReview(businesses) {
-    const selectEl = document.getElementById('review-business-id');
-    if (selectEl) {
-        if (businesses.length === 0) {
-            selectEl.innerHTML = '<option value="">No businesses in your society yet</option>';
-        } else {
-            selectEl.innerHTML = businesses.map(b =>
-                `<option value="${Number(b.id)}">${escapeHtml(b.business_name)} (${escapeHtml(b.business_category || 'Service')})</option>`
-            ).join('');
-        }
+let reviewTargetLoad = 0;
+async function loadBusinessesForReview() {
+    const category = document.getElementById('review-category').value;
+    const select = document.getElementById('review-business-id');
+    const next = ++reviewTargetLoad;
+    select.disabled = true;
+    select.replaceChildren(new Option(category ? 'Loading recipients…' : 'Choose a category first', ''));
+    if (!category) return;
+    try {
+        const response = await fetch('/api/reviews/targets');
+        const result = await response.json();
+        if (next !== reviewTargetLoad) return;
+        if (!response.ok || !result.success) throw new Error(result.message);
+        const targets = result.targets.filter(target => target.category === category);
+        select.replaceChildren(new Option(targets.length ? 'Choose a recipient' : 'No recipients available', ''),
+            ...targets.map(target => new Option(target.name, String(target.id))));
+        select.disabled = targets.length === 0;
+    } catch (error) {
+        if (next !== reviewTargetLoad) return;
+        select.replaceChildren(new Option('Recipients could not load', ''));
+        showToast(error.message || 'Could not load review recipients.', 'error');
     }
-
-    const container = document.getElementById('businesses-review-list');
-    if (!container) return;
-    
-    if (businesses.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No businesses available for review</p>';
-        return;
-    }
-    
-    container.innerHTML = businesses.map(b => {
-        const bName = b.business_name || 'Business';
-        return `
-        <div class="business-card" data-name="${escapeHtml(bName)}" onclick="openReviewModal(${Number(b.id)}, this.dataset.name)">
-            <div class="business-avatar">${escapeHtml(bName.charAt(0).toUpperCase())}</div>
-            <div class="business-info">
-                <div class="business-name">${escapeHtml(bName)}</div>
-                <div class="business-category">${escapeHtml(b.business_category || 'Service')}</div>
-            </div>
-            <div class="business-rating">
-                <i data-lucide="star" class="star-filled"></i>
-                <span>${b.average_rating ? Number(b.average_rating).toFixed(1) : 'N/A'}</span>
-            </div>
-        </div>
-    `;}).join('');
-    window.lucide?.createIcons();
 }
 
 function loadServiceProviders() {
@@ -802,6 +722,17 @@ function displayServiceProviders(providers) {
     const container = document.getElementById('service-providers-list');
     if (!container) return;
     
+    const picker = document.getElementById('resident-provider-category');
+    const priorSelection = picker.value;
+    const categories = new Map(providers.map(provider => {
+        const label = provider.business_category?.trim() || 'Other';
+        return [label.toLowerCase(), label];
+    }));
+    picker.replaceChildren(new Option('All categories', ''), ...[...categories.entries()]
+        .sort((left, right) => left[1].localeCompare(right[1]))
+        .map(([value,label]) => new Option(label, value)));
+    picker.value = categories.has(priorSelection) ? priorSelection : '';
+    picker.disabled = categories.size === 0;
     if (providers.length === 0) {
         container.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No service providers available in your society</p>';
         return;
@@ -816,10 +747,10 @@ function displayServiceProviders(providers) {
     };
     
     container.innerHTML = providers.map(p => {
-        const category = (p.business_category || 'other').toLowerCase();
+        const category = (p.business_category?.trim() || 'Other').toLowerCase();
         const tagClass = categoryColors[category] || 'tag-blue';
         return `
-            <div class="provider-card category-${escapeHtml(category.replace(/[^a-z0-9-]/g, '-'))}">
+            <div class="provider-card" data-provider-category="${escapeHtml(category)}">
                 <div class="provider-body">
                     <div class="provider-tag ${tagClass}">${escapeHtml(p.business_category || 'Service')}</div>
                     <h3 class="provider-name">${escapeHtml(p.business_name)}</h3>
@@ -833,6 +764,7 @@ function displayServiceProviders(providers) {
             </div>
         `;
     }).join('');
+    filterServices(picker.value);
     window.lucide?.createIcons();
 }
 
@@ -862,7 +794,7 @@ function displayResidentChatGroups(groups) {
     }
     
     container.innerHTML = groups.map(g => `
-        <div class="chat-list-item" data-name="${escapeHtml(g.name)}" onclick="openChat(this.dataset.name, ${Number(g.id)})">
+        <button type="button" class="chat-list-item" data-name="${escapeHtml(g.name)}" onclick="openChat(this.dataset.name, ${Number(g.id)})">
             <div class="chat-icon" style="background-color: ${g.group_type === 'society' ? 'var(--green-bg)' : 'var(--blue-bg)'}; color: ${g.group_type === 'society' ? 'var(--brand)' : 'var(--blue)'};">
                 <i data-lucide="${g.group_type === 'society' ? 'users' : 'message-circle'}"></i>
             </div>
@@ -873,7 +805,7 @@ function displayResidentChatGroups(groups) {
             <div class="chat-meta">
                 <div class="chat-time">${g.last_time ? escapeHtml(getTimeAgo(new Date(g.last_time))) : ''}</div>
             </div>
-        </div>
+        </button>
     `).join('');
     window.lucide?.createIcons();
 }
@@ -883,7 +815,9 @@ let residentSocket = null;
 let chatRefreshInterval = null;
 
 function openChat(groupName, groupId) {
+    if (currentChatGroupId && currentChatGroupId !== groupId) residentSocket?.emit('leave_chat_group', {group_id: currentChatGroupId});
     currentChatGroupId = groupId;
+    document.getElementById('chat-messages-container').textContent = 'Loading messages…';
     navigateToView('individual-chat-view');
     document.getElementById('chatGroupName').innerText = groupName;
     loadChatMessages(groupId);
@@ -938,8 +872,9 @@ function sendChatMessage() {
     const content = input.value.trim();
     if (!content) return;
     input.dataset.sending = 'true';
+    const groupId = currentChatGroupId;
     
-    fetch(`/api/chat-groups/${currentChatGroupId}/send`, {
+    fetch(`/api/chat-groups/${groupId}/send`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: content })
@@ -947,8 +882,8 @@ function sendChatMessage() {
     .then(res => res.json())
     .then(data => {
         if (data.success) {
-            input.value = '';
-            loadChatMessages(currentChatGroupId);
+            if (input.value.trim() === content) input.value = '';
+            if (currentChatGroupId === groupId) loadChatMessages(groupId);
         } else {
             showToast(data.message || 'Failed to send message', 'error');
         }
@@ -975,62 +910,72 @@ function initChatInput() {
     }
 }
 
-function closeChatView() {
-    if (chatRefreshInterval) {
-        clearInterval(chatRefreshInterval);
-        chatRefreshInterval = null;
-    }
-    currentChatGroupId = null;
-    showResidentsChatPage();
-}
+function closeChatView() { showResidentsChatPage(); }
 
 function showMyProfilePage() {
     navigateToView('my-profile-view');
     loadMyProfileData();
 }
 
-function showPastActivitiesPage() { // New
-    hideAllViews();
-    pastActivitiesView.classList.add('active-view');
-    window.scrollTo(0, 0);
+async function showPastActivitiesPage() {
+    navigateToView('past-activities-view');
+    const grid = document.getElementById('past-activities-grid');
+    grid.textContent = 'Loading activities…';
+    try {
+        const response = await fetch('/api/activity-logs?user_only=true');
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message);
+        if (!result.activities.length) {
+            grid.innerHTML = '<p class="resident-empty">No activity to show yet.</p>';
+            return;
+        }
+        grid.innerHTML = result.activities.map(item => `<article class="resident-activity-row">
+            <strong>${escapeHtml(item.action || 'Activity')}</strong>
+            <span>${escapeHtml(item.description)}</span>
+            <time>${escapeHtml(window.urvoicTimestamp(item.created_at))}</time>
+        </article>`).join('');
+    } catch (error) {
+        grid.textContent = error.message || 'Activity could not load. Try again.';
+    }
 }
-
-function navigateToRecentActivities() { // New
-    showDashboardPage();
-    document.getElementById('community-snapshot-section')?.scrollIntoView({ behavior: 'smooth' });
-}
+function navigateToRecentActivities() { showPastActivitiesPage(); }
 
 function navigateToInfo(pageKey) {
-    hideAllViews();
     const data = pageData[pageKey];
     if (data) {
         document.getElementById('pageTitle').innerText = data.title;
         document.getElementById('pageSubtitle').innerText = data.subtitle;
         document.getElementById('pageContent').innerHTML = data.content;
-        infoView.classList.add('active-view');
-        window.scrollTo(0, 0);
+        navigateToView('info-view');
     }
 }
 
+async function submitResidentContact(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const submit = form.querySelector('button[type="submit"]');
+    submit.disabled = true;
+    try {
+        const response = await fetch('/api/contact', {method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(Object.fromEntries(new FormData(form)))});
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message);
+        showToast(result.message, 'success');
+        form.reset();
+    } catch (error) {
+        showToast(error.message || 'Could not send. Use the listed support email.', 'error');
+    } finally {
+        submit.disabled = false;
+    }
+}
 function navigateToHome() { showDashboardPage(); }
 
 // --- Service Provider Filter ---
 function filterServices(category) {
-    const buttons = document.querySelectorAll('.filter-pill');
-    buttons.forEach(btn => btn.classList.remove('active'));
-    event.target.classList.add('active');
-
-    const items = document.querySelectorAll('.provider-card');
-    items.forEach(item => {
-        if (category === 'all') {
-            item.style.display = 'flex';
-        } else {
-            if (item.classList.contains('category-' + category)) {
-                item.style.display = 'flex';
-            } else {
-                item.style.display = 'none';
-            }
-        }
+    const selected = String(category || '').toLowerCase();
+    document.querySelectorAll('#service-providers-list .provider-card').forEach(item => {
+        item.hidden = Boolean(selected && item.dataset.providerCategory !== selected);
     });
 }
 
@@ -1343,16 +1288,11 @@ async function handleFormSubmit(event) {
         showToast(result.message, 'success');
         form.reset();
         if (reviewCategory) {
-            form.querySelectorAll('#reviewStarRating .selected').forEach(star => {
-                star.classList.remove('selected');
-                star.style.fill = '';
-                star.style.stroke = '';
-            });
+            paintResidentStars(form.querySelector('#reviewStarRating'), 0);
             loadBusinessesForReview();
             loadPublicReviews();
         } else {
             loadResidentMaintenanceRequests();
-            renderPublicRequests();
         }
         loadActivityLogs();
     } catch (error) {
@@ -1372,59 +1312,13 @@ function initRating() {
 
 // --- REVIEW FORM STAR SCRIPT ---
 function initReviewStars() {
-    const starContainer = document.getElementById('reviewStarRating');
-    if (!starContainer) return;
-    const ratingInput = document.getElementById('starRatingInput');
-
-    function setupStarListeners() {
-        const stars = starContainer.querySelectorAll('svg');
-        if (stars.length === 0) {
-            setTimeout(setupStarListeners, 100);
-            return;
-        }
-        
-        stars.forEach((star, idx) => {
-            star.style.cursor = 'pointer';
-            star.addEventListener('click', () => {
-                const rating = idx + 1;
-                if (ratingInput) ratingInput.value = rating;
-                stars.forEach((s, i) => {
-                    if (i < rating) {
-                        s.setAttribute('fill', '#ff8c00');
-                        s.setAttribute('stroke', '#ff8c00');
-                    } else {
-                        s.setAttribute('fill', 'none');
-                        s.setAttribute('stroke', '#ccc');
-                    }
-                });
-            });
-            star.addEventListener('mouseover', () => {
-                stars.forEach((s, i) => {
-                    if (i <= idx) {
-                        s.setAttribute('stroke', '#ff8c00');
-                        s.setAttribute('fill', '#ff8c00');
-                    } else {
-                        s.setAttribute('stroke', '#ccc');
-                        s.setAttribute('fill', 'none');
-                    }
-                });
-            });
-            star.addEventListener('mouseout', () => {
-                const currentRating = parseInt(ratingInput?.value) || 0;
-                stars.forEach((s, i) => {
-                    if (i < currentRating) {
-                        s.setAttribute('fill', '#ff8c00');
-                        s.setAttribute('stroke', '#ff8c00');
-                    } else {
-                        s.setAttribute('fill', 'none');
-                        s.setAttribute('stroke', '#ccc');
-                    }
-                });
-            });
-        });
-    }
-    
-    setupStarListeners();
+    const container = document.getElementById('reviewStarRating');
+    container?.addEventListener('click', event => {
+        const button = event.target.closest('button[data-value]');
+        if (!button) return;
+        document.getElementById('starRatingInput').value = button.dataset.value;
+        paintResidentStars(container, Number(button.dataset.value));
+    });
 }
 
 // --- Announcement Mark as Read/Unread Script ---
@@ -1461,7 +1355,10 @@ function initLogout() {
         logoutBtn.addEventListener('click', (e) => {
             e.preventDefault();
             fetch('/api/logout', {method: 'POST'})
-            .then(() => { window.location.href = '/'; })
+            .then(response => {
+                if (!response.ok && response.status !== 401) throw new Error('Logout failed');
+                window.location.href = '/';
+            })
             .catch(err => showToast('Logout failed', 'error'));
         });
     }
@@ -1553,12 +1450,9 @@ function respondToVisitor(action) {
 document.addEventListener('DOMContentLoaded', function() {
     initLogout();
 
-    initResidentNotifications();
+    document.querySelectorAll('[data-resident-record]').forEach(form => form.addEventListener('submit', saveResidentRecord));
     initChatInput();
-    initRatingStars();
     loadMyProfileData();
-    initBackButtonHandling();
-    initHomeLinkNav();
     initSocketIO();
     const hamburgerBtn = document.getElementById('hamburger-btn');
     const sidebar = document.getElementById('sidebar-nav');
@@ -1659,9 +1553,6 @@ document.addEventListener('DOMContentLoaded', function() {
 
     initResidentNotifications();
     loadActivityLogs();
-    document.getElementById('heroSearchInput')?.addEventListener('keydown', event => {
-        if (event.key === 'Enter') handleSearch();
-    });
     window.lucide?.createIcons();
 });
 
@@ -1718,38 +1609,8 @@ function addResidentNotification(title, message) {
     list.insertBefore(li, list.firstChild);
 }
 
-function loadResidentDashboard() {
-    fetch('/api/activity-logs')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success && data.activities) {
-                const list = document.querySelector('.activity-list');
-                if (list && data.activities.length > 0) {
-                    list.innerHTML = data.activities.slice(0, 5).map(act => `
-                        <li>
-                            <i data-lucide="activity" class="activity-icon-sm" style="color: var(--brand);"></i>
-                            <span class="activity-text">${escapeHtml(act.description)}</span>
-                            <span class="activity-timestamp">${new Date(act.created_at || act.timestamp).toLocaleTimeString()}</span>
-                        </li>
-                    `).join('');
-                    window.lucide?.createIcons();
-                }
-            }
-        })
-        .catch(err => console.log('Activity loaded with defaults'));
 
-    fetch('/api/maintenance-requests')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                const countEl = document.getElementById('maintenance-count');
-                if (countEl) countEl.textContent = data.requests ? data.requests.length : 0;
-            }
-        })
-        .catch(err => console.log('Maintenance loaded with defaults'));
-}
 
-window.addEventListener('load', loadResidentDashboard);
 document.getElementById('visitor-preapproval-form')?.addEventListener('submit', async event => {
     event.preventDefault();
     const form = event.currentTarget;

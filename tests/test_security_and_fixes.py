@@ -1,6 +1,7 @@
 import os
 import base64
 from io import BytesIO
+from datetime import datetime
 from PIL import Image
 from sqlalchemy.exc import IntegrityError
 from botocore.exceptions import EndpointConnectionError
@@ -413,6 +414,53 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
                 login = client.post('/api/login', json={'email': email, 'password': 'synthetic-password'})
                 self.assertEqual(login.status_code, 403)
                 self.assertIn('pending', login.get_json()['message'])
+
+    def test_all_authenticated_dashboards_render_role_workspaces(self):
+        for role, email, marker in (('admin','admin_a@test.com','Society overview'),
+                                     ('resident','res_a@test.com','Society services'),
+                                     ('guard','guard_a@test.com','Gate operations'),
+                                     ('business','biz@test.com','Business tools')):
+            with self.subTest(role=role):
+                client = app.test_client()
+                self.login_as(client, email)
+                result = client.get(f'/dashboard/{role}')
+                self.assertEqual(result.status_code, 200)
+                html = result.get_data(as_text=True)
+                self.assertIn(marker, html)
+                self.assertIn('/static/authenticated-workspace.css', html)
+                self.assertIn('/static/workspace-icons.js', html)
+                self.assertNotIn('unpkg.com/lucide', html)
+
+    def test_workspace_shift_counts_use_one_ist_day(self):
+        with app.app_context():
+            for when in (datetime(2027,1,2,18,29),datetime(2027,1,2,18,30),
+                         datetime(2027,1,3,18,29),datetime(2027,1,3,18,30)):
+                db.session.add(VisitorLog(visitor_name='Shift sample',visitor_phone='9876543210',
+                    flat_number='A-102',society_name='Alpha Society',guard_id=self.ids['guard_a'],
+                    created_at=when))
+            db.session.commit()
+        guard = app.test_client()
+        self.login_as(guard, 'guard_a@test.com')
+        self.assertEqual(guard.post('/api/shift-reports', json={'shift_date':'bad'}).status_code,400)
+        self.assertEqual(guard.post('/api/shift-reports', json={'shift_date':'2027-01-03'}).status_code,200)
+        self.assertEqual(guard.get('/api/shift-reports').get_json()['reports'][0]['total_visitors'],2)
+
+    def test_pending_bill_reminder_reaches_only_intended_resident_bell(self):
+        with app.app_context():
+            bill = Payment(payer_id=self.ids['res_a'],payer_name='Resident A',payee_id=self.ids['admin_a'],
+                amount=125,payment_type='society_bill',status='pending',due_date='2027-01-10',society_name='Alpha Society')
+            db.session.add(bill)
+            db.session.flush()
+            bill_id = bill.id
+            db.session.commit()
+        admin = app.test_client()
+        self.login_as(admin, 'admin_a@test.com')
+        self.assertEqual(admin.post('/api/admin/payments/send-reminder',json={'payment_id':bill_id}).status_code,200)
+        for email, expected in (('res_a@test.com',True),('res_b@test.com',False)):
+            resident = app.test_client()
+            self.login_as(resident, email)
+            notices = resident.get('/api/notifications').get_json()['notifications']
+            self.assertEqual(any(notice['title']=='Payment reminder' for notice in notices),expected)
 
     def test_four_demo_roles_use_direct_links_and_local_actions(self):
         client = app.test_client()

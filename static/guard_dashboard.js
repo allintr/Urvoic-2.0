@@ -95,6 +95,11 @@ document.addEventListener('DOMContentLoaded', () => {
     initHomeLinkNav();
 
     loadMyProfileData();
+    loadExpectedVisitors();
+    document.getElementById('guard-tool-search')?.addEventListener('submit', event => {
+        event.preventDefault(); handleSearch();
+    });
+    document.getElementById('guard-refresh-visitors')?.addEventListener('click', loadGuardVisitorLog);
 });
 
 
@@ -104,8 +109,9 @@ function addGuardActivity(text) {
     const time = new Date().toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
     const li = document.createElement('li');
     li.innerHTML = `<i data-lucide="check-circle" class="activity-icon-sm" style="color: var(--brand);"></i><span class="activity-text">${escapeHtml(text)}</span><span class="activity-timestamp">${escapeHtml(time)}</span>`;
-    list.insertBefore(li, list.firstChild);
-    lucide.createIcons({nodes: [li.querySelector('i')]});
+    document.getElementById('guard-activity-empty')?.remove();
+    list.prepend(li);
+    window.lucide?.createIcons();
 }
 
 
@@ -131,79 +137,22 @@ function showToast(message, type) {
 
 // --- Rating Logic ---
 function initRating() {
-    const ratingContainer = document.getElementById('urvoic-rating');
-    if (!ratingContainer) return; 
-    const ratingMessage = document.getElementById('rating-message');
-    
-    const messages = {
-        1: "Oh no! We'll work hard to improve.",
-        2: "We appreciate your honest feedback.",
-        3: "Thank you! We aim for better.",
-        4: "Great to hear! We are close to perfect.",
-        5: "Fantastic! Your 5-star rating makes our day!",
-    };
-
-    function setupStarListeners() {
-        const stars = ratingContainer.querySelectorAll('svg');
-        if (stars.length === 0) {
-            setTimeout(setupStarListeners, 100);
-            return;
+    const buttons = Array.from(document.querySelectorAll('#urvoic-rating .ops-star'));
+    const message = document.getElementById('rating-message');
+    buttons.forEach(button => button.addEventListener('click', async () => {
+        buttons.forEach(star => { star.disabled = true; });
+        const rating = Number(button.dataset.rating);
+        try {
+            const response = await fetch('/api/rating', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({rating})});
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.message);
+            buttons.forEach(star => star.classList.toggle('is-rated', Number(star.dataset.rating) <= rating));
+            message.textContent = 'Thanks for rating Urvoic.';
+        } catch (error) {
+            message.textContent = error.message || 'Could not save your rating. Try again.';
+            buttons.forEach(star => { star.disabled = false; });
         }
-        
-        stars.forEach((star, idx) => {
-            star.style.cursor = 'pointer';
-            star.addEventListener('click', () => {
-                const clickedRating = idx + 1;
-                stars.forEach((s, i) => {
-                    if (i < clickedRating) {
-                        s.setAttribute('fill', '#ff8c00');
-                        s.setAttribute('stroke', '#ff8c00');
-                    } else {
-                        s.setAttribute('fill', 'none');
-                        s.setAttribute('stroke', '#ccc');
-                    }
-                    s.style.pointerEvents = 'none';
-                });
-                if (ratingMessage) ratingMessage.textContent = messages[clickedRating];
-                
-                fetch('/api/rating', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ rating: clickedRating })
-                })
-                .then(res => res.json())
-                .then(data => {
-                    if (data.success) {
-                        showToast('Thank you for your rating!', 'success');
-                        if (ratingMessage) ratingMessage.textContent = 'Thank you for rating Urvoic!';
-                    } else {
-                        showToast('Failed to submit rating', 'error');
-                    }
-                })
-                .catch(err => showToast('Error submitting rating', 'error'));
-            });
-            
-            star.addEventListener('mouseover', () => {
-                stars.forEach((s, i) => {
-                    if (i <= idx) {
-                        s.setAttribute('stroke', '#ff8c00');
-                    } else {
-                        s.setAttribute('stroke', '#ccc');
-                    }
-                });
-            });
-            
-            star.addEventListener('mouseout', () => {
-                stars.forEach(s => {
-                    if (s.getAttribute('fill') !== '#ff8c00') {
-                        s.setAttribute('stroke', '#ccc');
-                    }
-                });
-            });
-        });
-    }
-    
-    setupStarListeners();
+    }));
 }
 
 function loadMyProfileData() {
@@ -325,8 +274,7 @@ let activityLog = [];
 
 // --- Visitor Log Page Logic (UPDATED) ---
 function initVisitorLogPage() {
-    loadPendingPermissions();
-    loadVisitorHistory();
+    loadGuardVisitorLog();
     
     // --- ADD THIS: Auto-Uppercase ---
     const flatInput = document.getElementById('visitor-flat');
@@ -362,10 +310,10 @@ function initVisitorLogPage() {
             .then(res => res.json())
             .then(data => {
                 if (data.success) {
-                    showToast('Visitor entry logged!', 'success');
+                    showToast('Permission request sent to the resident.', 'success');
                     form.reset();
-                    loadPendingPermissions();
-                    addActivity(`New visitor: ${visitorName} to Flat ${flatNo}`);
+                    loadGuardVisitorLog();
+                    addGuardActivity(`New visitor: ${visitorName} to Flat ${flatNo}`);
                 } else {
                     showToast(data.message || 'Failed to log visitor', 'error');
                 }
@@ -375,70 +323,9 @@ function initVisitorLogPage() {
     }
 }
 
-function loadPendingPermissions() {
-    fetch('/api/visitors/pending')
-        .then(res => res.json())
-        .then(data => {
-            const list = document.getElementById('pending-permissions-list');
-            if (!list) return;
-            
-            if (data.success && data.visitors && data.visitors.length > 0) {
-                list.innerHTML = data.visitors.map(v => {
-                    let icon = 'user';
-                    if (v.purpose === 'Delivery') icon = 'truck';
-                    if (v.purpose === 'Service') icon = 'hard-hat';
-                    const statusClass = v.permission_status === 'approved' ? 'status-allowed' : 
-                                        v.permission_status === 'denied' ? 'status-denied' : 'status-waiting';
-                    const statusText = v.permission_status === 'approved' ? 'Allowed' : 
-                                       v.permission_status === 'denied' ? 'Denied' : 'Waiting...';
-                    return `
-                        <div class="member-list-item" data-id="${Number(v.id)}">
-                            <div class="profile-pic-placeholder-sm" style="background-color: #eaf2ff;"><i data-lucide="${icon}"></i></div>
-                            <div class="member-info" style="flex-grow: 2;">
-                                <div class="member-name">${escapeHtml(v.visitor_name)} (${escapeHtml(v.purpose || 'Guest')})</div>
-                                <div class="member-detail">To: ${escapeHtml(v.flat_number)} • ${v.entry_time ? escapeHtml(new Date(v.entry_time).toLocaleTimeString()) : 'Pending'}</div>
-                            </div>
-                            <span class="permission-status ${statusClass}">${statusText}</span>
-                        </div>
-                    `;
-                }).join('');
-                window.lucide?.createIcons();
-            } else {
-                list.innerHTML = '<p style="padding:16px;color:#666;text-align:center;">No pending permissions</p>';
-            }
-        })
-        .catch(err => console.log('Loading pending permissions failed'));
-}
 
-function loadVisitorHistory() {
-    fetch('/api/visitor-logs/history')
-        .then(res => res.json())
-        .then(data => {
-            const list = document.getElementById('admin-visitor-log-list');
-            if (!list) return;
-            
-            if (data.success && data.visitors && data.visitors.length > 0) {
-                list.innerHTML = data.visitors.slice(0, 10).map(v => {
-                    const statusClass = v.exit_time ? 'status-exited' : 'status-entered';
-                    const statusText = v.exit_time ? 'Exited' : 'Inside';
-                    return `
-                        <div class="member-list-item">
-                            <div class="profile-pic-placeholder-sm" style="background-color: #eaf2ff;"><i data-lucide="user"></i></div>
-                            <div class="member-info" style="flex-grow: 2;">
-                                <div class="member-name">${escapeHtml(v.visitor_name)} (${escapeHtml(v.purpose || 'Guest')})</div>
-                                <div class="member-detail">To: ${escapeHtml(v.flat_number)} • ${v.entry_time ? escapeHtml(new Date(v.entry_time).toLocaleString()) : ''}</div>
-                            </div>
-                            <span class="visitor-status ${statusClass}">${statusText}</span>
-                        </div>
-                    `;
-                }).join('');
-                window.lucide?.createIcons();
-            } else {
-                list.innerHTML = '<p style="padding:16px;color:#666;text-align:center;">No visitor history yet</p>';
-            }
-        })
-        .catch(err => console.log('Loading visitor history failed'));
-}
+
+
 
 function approveVisitor(btn, name, flat) {
     const item = btn.closest('.member-list-item');
@@ -507,13 +394,16 @@ function initShiftReportPage() {
             const notes = document.getElementById('shift-notes')?.value || '';
             const serviceProviders = document.getElementById('service-providers-count')?.value || 0;
             
-            const today = new Date().toISOString().split('T')[0];
+            if (!shiftStart || !shiftEnd || shiftEnd <= shiftStart) {
+                showToast('Choose an end time after the start time.', 'error'); return;
+            }
+            const shiftDate = shiftStart.slice(0, 10);
             
             fetch('/api/shift-reports', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    shift_date: today,
+                    shift_date: shiftDate,
                     shift_start_time: shiftStart,
                     shift_end_time: shiftEnd,
                     shift_type: shiftType,
@@ -527,7 +417,7 @@ function initShiftReportPage() {
                 if (data.success) {
                     showToast('Shift Report Submitted! Admins have been notified.', 'success');
                     form.reset();
-                    showGuardDashboardPage();
+                    loadShiftHistory();
                     addGuardActivity('Shift report submitted');
                 } else {
                     showToast(data.message || 'Failed to submit shift report', 'error');
@@ -543,33 +433,20 @@ function initShiftReportPage() {
 
 // --- NEW: Residents Page Logic ---
 function initResidentsPage() {
+    document.getElementById('resident-search-input')?.addEventListener('input', updateGuardDirectoryFilter);
     loadResidentsForGuard();
-    
-    const searchInput = document.getElementById('resident-search-input');
-    if (searchInput) {
-        searchInput.addEventListener('input', (e) => {
-            const query = e.target.value.toLowerCase();
-            const residentCards = document.querySelectorAll('.resident-card');
-            const noResultsEl = document.getElementById('no-resident-found');
-            let foundOne = false;
-            
-            residentCards.forEach(card => {
-                const searchTerm = (card.dataset.searchTerm || '').toLowerCase();
-                if (searchTerm.includes(query)) {
-                    card.style.display = '';
-                    foundOne = true;
-                } else {
-                    card.style.display = 'none';
-                }
-            });
-            
-            if (noResultsEl) {
-                noResultsEl.style.display = foundOne ? 'none' : 'block';
-            }
-        });
-    }
-    
-
+}
+function updateGuardDirectoryFilter() {
+    const query = (document.getElementById('resident-search-input')?.value || '').trim().toLowerCase();
+    const cards = [...document.querySelectorAll('#resident-directory-list .resident-card')];
+    let shown = 0;
+    cards.forEach(card => {
+        const matches = (card.dataset.searchTerm || '').includes(query);
+        card.style.display = matches ? '' : 'none';
+        if (matches) shown++;
+    });
+    const empty = document.getElementById('no-resident-found');
+    if (empty) empty.style.display = query && !shown && cards.length ? 'block' : 'none';
 }
 
 
@@ -591,20 +468,14 @@ function focusSearch() {
 }
 
 function handleSearch() {
-    const searchInput = document.getElementById('heroSearchInput');
-    const query = searchInput.value.toLowerCase().trim();
-    
-    if (query.includes('visitor')) {
-        showVisitorLogPage();
-    } else if (query.includes('gate')) {
-        showGateStatusPage();
-    } else if (query.includes('shift') || query.includes('report')) {
-        showShiftReportPage();
-    } else if (query.includes('resident')) {
-        showResidentsPage();
-    } else {
-        showToast('No page found for "' + query + '"', 'success');
-    }
+    const query = document.getElementById('heroSearchInput').value.toLowerCase().trim();
+    if (/visitor|entry|permission|check.in/.test(query)) showVisitorLogPage();
+    else if (/gate|arrival/.test(query)) showGateStatusPage();
+    else if (/shift|report/.test(query)) showShiftReportPage();
+    else if (/resident|directory|flat/.test(query)) showResidentsPage();
+    else if (/announcement|notice/.test(query)) showGuardAnnouncements();
+    else if (/profile|account/.test(query)) showMyProfilePage();
+    else showToast('No workspace tool matched that search.', 'info');
 }
 
 
@@ -627,9 +498,10 @@ function showGuardDashboardPage() {
 
 }
 
-function showVisitorLogPage() { 
+function showVisitorLogPage(focusForm = false) {
     navigateToView('visitor-log-view');
     loadGuardVisitorLog();
+    if (focusForm === true) document.getElementById('visitor-name')?.focus();
 }
 
 function showGateStatusPage() { 
@@ -648,26 +520,7 @@ function showShiftReportPage() {
 }
 
 function loadShiftReportStats() {
-    const today = new Date().toISOString().split('T')[0];
-    
-    fetch(`/api/visitor-log?date=${today}`)
-        .then(res => res.json())
-        .then(data => {
-            if (data.success && data.visitors) {
-                const visitors = data.visitors;
-                const entered = visitors.length;
-                const exited = visitors.filter(v => v.status === 'exited').length;
-                const inside = entered - exited;
-                const maintenance = visitors.filter(v => v.purpose && v.purpose.toLowerCase().includes('maintenance')).length;
-                const delivery = visitors.filter(v => v.purpose && v.purpose.toLowerCase().includes('delivery')).length;
-                
-                document.getElementById('total-visitors-entered').textContent = entered;
-                document.getElementById('total-visitors-left').textContent = exited;
-                document.getElementById('visitors-inside').textContent = inside;
-                document.getElementById('delivery-visitors').textContent = delivery;
-            }
-        })
-        .catch(err => console.log('Error loading shift stats'));
+    return loadGuardVisitorLog();
 }
 
 function showResidentsPage() { 
@@ -682,48 +535,52 @@ function showMyProfilePage() {
 
 
 
-function loadGuardVisitorLog() {
-    fetch('/api/visitor-log')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                displayGuardVisitorLog(data.visitors || []);
-            }
-        })
-        .catch(err => console.log('Error loading visitor log'));
+async function loadGuardVisitorLog() {
+    try {
+        const response = await fetch('/api/visitor-log');
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message);
+        displayGuardVisitorLog(result.visitors || []);
+    } catch {
+        for (const id of ['pending-permissions-list','admin-visitor-log-list'])
+            document.getElementById(id).innerHTML = '<p class="ops-empty">Could not load visitors. Use Refresh to retry.</p>';
+        for (const id of ['guard-kpi-pending','guard-kpi-entries']) document.getElementById(id).textContent = '—';
+    }
+}
+function guardIndiaDate(value = new Date()) {
+    const date = new Date(value);
+    if (!value || Number.isNaN(date.valueOf())) return '';
+    const parts = new Intl.DateTimeFormat('en-CA', {year:'numeric', month:'2-digit', day:'2-digit', timeZone:'Asia/Kolkata'}).formatToParts(date);
+    return ['year','month','day'].map(type => parts.find(part => part.type === type).value).join('-');
 }
 
 function displayGuardVisitorLog(visitors) {
-    const container = document.getElementById('guard-visitor-list') || document.getElementById('admin-visitor-log-list');
-    if (!container) return;
-    
-    if (visitors.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No visitors recorded today</p>';
-        return;
-    }
-    
-    container.innerHTML = visitors.map(v => {
-        const date = v.entry_time ? new Date(v.entry_time) : null;
-        const timeStr = date ? date.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) : 'Pending';
-        const state = v.entry_time ? 'Checked in' : 'Awaiting entry';
-        const vName = v.visitor_name || 'Visitor';
-        
-        return `
-            <div class="visitor-card" data-id="${Number(v.id)}">
-                <div class="visitor-info">
-                    <div class="visitor-avatar">${escapeHtml(vName.charAt(0).toUpperCase())}</div>
-                    <div>
-                        <div class="visitor-name">${escapeHtml(vName)}</div>
-                        <div class="visitor-detail">Flat ${escapeHtml(v.flat_number)} | ${escapeHtml(v.purpose || 'Visit')}</div>
-                    </div>
-                </div>
-                <div class="visitor-time">
-                    <span class="entry-time">${escapeHtml(timeStr)}</span>
-                    <span class="visitor-status ${v.entry_time ? 'status-inside' : ''}">${state}</span>
-                </div>
-            </div>
-        `;
-    }).join('');
+    const today = guardIndiaDate();
+    const pending = visitors.filter(v => v.permission_status === 'pending' && !v.entry_time);
+    const ready = visitors.filter(v => ['approved','allowed','pre-approved'].includes(v.permission_status) &&
+        !['inside','exited','denied','rejected'].includes(v.status) && (!v.expected_date || v.expected_date === today));
+    const entries = visitors.filter(v => v.entry_time && guardIndiaDate(v.entry_time) === today);
+    const exits = visitors.filter(v => v.exit_time && guardIndiaDate(v.exit_time) === today);
+    const counts = {'guard-kpi-pending':pending.length, 'guard-kpi-entries':entries.length,
+        'total-visitors-entered':entries.length, 'total-visitors-left':exits.length, 'visitors-inside':entries.filter(v => !v.exit_time).length,
+        'maintenance-visitors':entries.filter(v => /service|maintenance/i.test(v.purpose || '')).length,
+        'delivery-visitors':entries.filter(v => /delivery/i.test(v.purpose || '')).length};
+    for (const [id,count] of Object.entries(counts)) document.getElementById(id).textContent = count;
+    const row = (v, status, extra='') => {
+        const time = v.entry_time || v.created_at;
+        return `<article class="ops-record"><div><strong>${escapeHtml(v.visitor_name)}</strong>
+            <p>Flat ${escapeHtml(v.flat_number)} · ${escapeHtml(v.purpose || 'Visit')}</p>
+            ${time ? `<small>${escapeHtml(new Date(time).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'}))} IST</small>` : ''}</div>
+            <div class="ops-record-actions">${status}${extra}</div></article>`;
+    };
+    const approved = ready.map(v => row(v, '<span class="ops-tag ops-tag--good">Approved</span>',
+        `<button type="button" class="ops-primary" onclick="markVisitorEntry(${Number(v.id)}, this)">Check in</button>`));
+    const waiting = pending.map(v => row(v,'<span class="ops-tag ops-tag--waiting">Waiting for resident</span>'));
+    document.getElementById('pending-permissions-list').innerHTML = [...approved,...waiting].join('') || '<p class="ops-empty">No visitors are waiting for approval or check-in.</p>';
+    const history = visitors.filter(v => v.entry_time || ['denied','rejected'].includes(v.status) || v.permission_status === 'denied');
+    document.getElementById('admin-visitor-log-list').innerHTML = history.slice(0,12).map(v => row(v, v.exit_time ?
+        '<span class="ops-tag">Exited</span>' : v.entry_time ? '<span class="ops-tag ops-tag--good">Checked in</span>' :
+        '<span class="ops-tag ops-tag--waiting">Denied</span>')).join('') || '<p class="ops-empty">No visitor activity recorded yet.</p>';
 }
 
 
@@ -797,15 +654,18 @@ function toggleGateStatus(gateId, newStatus) {
     .catch(err => showToast('Error updating gate status', 'error'));
 }
 
-function loadExpectedVisitors() {
-    fetch('/api/visitors/expected')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                displayExpectedVisitors(data.visitors || []);
-            }
-        })
-        .catch(() => { document.getElementById('expected-visitors-list').textContent = 'Expected visitors could not load.'; });
+async function loadExpectedVisitors() {
+    try {
+        const response = await fetch('/api/visitors/expected');
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message);
+        const visitors = result.visitors || [];
+        document.getElementById('guard-kpi-expected').textContent = visitors.length;
+        displayExpectedVisitors(visitors);
+    } catch {
+        document.getElementById('expected-visitors-list').innerHTML = '<p class="ops-empty">Expected visitors could not load.</p>';
+        document.getElementById('guard-kpi-expected').textContent = '—';
+    }
 }
 
 function displayExpectedVisitors(visitors) {
@@ -829,66 +689,43 @@ function displayExpectedVisitors(visitors) {
                     <div class="visitor-detail">${v.is_pre_approved ? 'Resident pre-approved' : 'Permission received'}${v.expected_time ? ' · ' + escapeHtml(v.expected_time) + ' IST' : ''}</div>
                 </div>
             </div>
-            <button class="btn-entry" onclick="markVisitorEntry(${Number(v.id)})">Record arrival</button>
+            <button class="btn-entry" onclick="markVisitorEntry(${Number(v.id)}, this)">Record arrival</button>
         </div>
     `;}).join('');
 }
 
-function markVisitorEntry(visitorId) {
-    fetch('/api/visitors/mark-entry', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ visitor_id: visitorId })
-    })
-    .then(res => res.json())
-    .then(data => {
-        if (data.success) {
-            showToast('Entry recorded successfully', 'success');
-            loadExpectedVisitors();
-
-            loadGuardVisitorLog();
-        } else {
-            showToast(data.message || 'Failed to record entry', 'error');
-        }
-    })
-    .catch(err => showToast('Error recording entry', 'error'));
-}
-
-function loadShiftHistory() {
-    fetch('/api/guard/shift-history')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                displayShiftHistory(data.shifts || []);
-            }
-        })
-        .catch(err => console.log('Error loading shift history'));
-}
-
-function displayShiftHistory(shifts) {
-    const container = document.getElementById('shift-history-list');
-    if (!container) return;
-    
-    if (shifts.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No shift records</p>';
-        return;
+async function markVisitorEntry(visitorId, button) {
+    if (button?.disabled) return;
+    if (button) button.disabled = true;
+    try {
+        const response = await fetch('/api/visitors/mark-entry', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({visitor_id:visitorId})});
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message);
+        showToast('Visitor checked in.', 'success');
+        addGuardActivity('Visitor checked in');
+        await Promise.all([loadExpectedVisitors(), loadGuardVisitorLog()]);
+    } catch (error) {
+        showToast(error.message || 'Could not check in this visitor.', 'error');
+        if (button) button.disabled = false;
     }
-    
-    container.innerHTML = shifts.map(s => {
-        const date = new Date(s.timestamp);
-        const dateStr = date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-        const timeStr = date.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
-        
-        return `
-            <div class="shift-card">
-                <div class="shift-info">
-                    <span class="shift-action ${s.action === 'in' ? 'shift-in' : 'shift-out'}">${s.action === 'in' ? 'Check In' : 'Check Out'}</span>
-                    <span class="shift-datetime">${dateStr} at ${timeStr}</span>
-                </div>
-            </div>
-        `;
-    }).join('');
 }
+
+async function loadShiftHistory() {
+    const container = document.getElementById('shift-history-list');
+    try {
+        const response = await fetch('/api/shift-reports');
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message);
+        container.innerHTML = (result.reports || []).slice(0,12).map(report =>
+            `<article class="ops-record"><div><strong>Shift report · ${escapeHtml(report.shift_date)}</strong><p>${Number(report.total_visitors) || 0} visitors recorded</p>
+            ${report.incidents ? `<p>${escapeHtml(report.incidents)}</p>` : ''}</div><span class="ops-tag ops-tag--good">Submitted</span></article>`
+        ).join('') || '<p class="ops-empty">No reports submitted yet.</p>';
+    } catch {
+        container.innerHTML = '<p class="ops-empty">Could not load submitted reports.</p>';
+    }
+}
+
+
 
 function loadResidentsForGuard() {
     const container = document.getElementById('resident-directory-list');
@@ -916,6 +753,7 @@ function displayResidentsForGuard(residents) {
     if (!container) return;
     if (!residents.length) {
         container.textContent = 'No residents found.';
+        updateGuardDirectoryFilter();
         return;
     }
     container.replaceChildren(...residents.map(resident => {
@@ -933,6 +771,7 @@ function displayResidentsForGuard(residents) {
         card.append(name, flat, phone);
         return card;
     }));
+    updateGuardDirectoryFilter();
 }
 
 
@@ -951,35 +790,18 @@ function navigateToInfo(pageKey) {
     }
 }
 // --- REAL-TIME UPDATES ---
-const socket = io();
-socket.on('expected_visitor_added', () => loadExpectedVisitors());
-socket.on('gate_status_changed', () => {
+const guardSocket = typeof io === 'function' ? io() : null;
+guardSocket?.on('expected_visitor_added', () => { loadExpectedVisitors(); loadGuardVisitorLog(); });
+guardSocket?.on('gate_status_changed', () => {
     if (document.getElementById('gate-status-view').classList.contains('active-view')) loadGates();
     window.dispatchEvent(new Event('urvoic:notifications'));
 });
-
-// Guard listens for Resident's Approval
-socket.on('visitor_permission_update', function(data) {
-    const card = document.querySelector(`.member-list-item[data-id="${data.visitor_id}"]`);
-    
-    if (card) {
-        if (data.action === 'allow') {
-            const statusSpan = card.querySelector('.permission-status');
-            if (statusSpan) {
-                statusSpan.className = 'permission-status status-allowed';
-                statusSpan.textContent = 'Allowed';
-            }
-            showToast(`Entry ALLOWED for ${data.visitor_name}`, 'success');
-        } else if (data.action === 'deny') {
-            const statusSpan = card.querySelector('.permission-status');
-            if (statusSpan) {
-                statusSpan.className = 'permission-status status-denied';
-                statusSpan.textContent = 'Denied';
-            }
-            showToast(`Entry DENIED for ${data.visitor_name}`, 'error');
-        }
-    }
+guardSocket?.on('visitor_permission_update', data => {
+    loadGuardVisitorLog();
+    loadExpectedVisitors();
+    if (data?.visitor_name) showToast(`Entry ${data.action === 'allow' ? 'approved' : 'denied'} for ${data.visitor_name}.`, data.action === 'allow' ? 'success' : 'info');
 });
+guardSocket?.on('visitor_update', () => { loadGuardVisitorLog(); loadExpectedVisitors(); });
 
 function showGuardAnnouncements() {
     navigateToView('announcement-view');
