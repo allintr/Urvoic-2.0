@@ -472,7 +472,7 @@
 .public-hero-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 14px; }
 .public-site #product { padding: clamp(43px, 7.5vw, 100px) 20px; scroll-margin-top: 68px; background: #fff; }
 .public-site #product > .container { max-width: 1180px; padding: 0; }
-.public-site #product .services-wrapper { padding: 0; border: 0; background: transparent; box-shadow: none; min-height: 0; }
+.public-site #product .services-wrapper { padding: 0; border: 0; background: transparent; box-shadow: none; min-height: 0; max-height: none; overflow: visible; }
 .public-section-heading { margin: 0 0 25px; }
 .public-section-heading h2, .public-next h2, .public-business h2 {
     font-size: clamp(1.7rem, 4.3vw, 3.12rem);
