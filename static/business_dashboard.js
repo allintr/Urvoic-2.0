@@ -42,11 +42,29 @@ function initBackButtonHandling() {
     });
 }
 
+let logoutInProgress = false;
+
 function showLogoutConfirmation() {
-    if (confirm('Do you want to logout or exit?')) {
-        fetch('/api/logout', {method: 'POST'})
-            .then(() => { window.location.href = '/'; })
-            .catch(err => showToast('Logout failed', 'error'));
+    return requestLogout(true);
+}
+
+async function requestLogout(confirmFirst = false) {
+    if (logoutInProgress) return;
+    logoutInProgress = true;
+    try {
+        if (confirmFirst && !await window.urvoicDialog.confirm({
+            title: 'Log out of Urvoic?',
+            message: 'You will need to sign in again to access this workspace.',
+            confirmLabel: 'Log out',
+            cancelLabel: 'Stay signed in',
+        })) return;
+        const response = await fetch('/api/logout', {method: 'POST'});
+        if (!response.ok && response.status !== 401) throw new Error();
+        window.location.href = '/';
+    } catch {
+        showToast('Could not log out. Try again.', 'error');
+    } finally {
+        logoutInProgress = false;
     }
 }
 
@@ -161,9 +179,7 @@ function initLogout() {
     if (logoutBtn) {
         logoutBtn.addEventListener('click', (e) => {
             e.preventDefault();
-            fetch('/api/logout', {method: 'POST'})
-            .then(() => { window.location.href = '/'; })
-            .catch(err => showToast('Logout failed', 'error'));
+            requestLogout();
         });
     }
 }
@@ -516,9 +532,25 @@ function acceptBooking(bookingId) {
     openScheduleModal(bookingId, 'Booking');
 }
 
-function declineBooking(bookingId, button) {
-    if (!window.confirm('Decline this booking request?')) return;
-    return updateBookingDecision(bookingId, 'deny', button);
+const pendingBookingDeclines = new Set();
+
+async function declineBooking(bookingId, button) {
+    if (button?.disabled || pendingBookingDeclines.has(bookingId)) return;
+    pendingBookingDeclines.add(bookingId);
+    try {
+        const confirmed = await window.urvoicDialog.confirm({
+            title: 'Decline this booking?',
+            message: 'The request will be returned to the requester for reassignment.',
+            confirmLabel: 'Decline booking',
+            cancelLabel: 'Keep booking',
+            destructive: true,
+        });
+        if (confirmed) await updateBookingDecision(bookingId, 'deny', button);
+    } catch {
+        showToast('Could not decline this booking. Try again.', 'error');
+    } finally {
+        pendingBookingDeclines.delete(bookingId);
+    }
 }
 
 function completeBooking(bookingId, button) {

@@ -812,8 +812,8 @@ function approveResident(userId) {
     .catch(err => showToast('Error approving resident', 'error'));
 }
 
-function rejectResident(userId) {
-    if (!confirm('Are you sure you want to reject this resident?')) return;
+async function rejectResident(userId) {
+    if (!await window.urvoicDialog.confirm({"title": "Reject resident request?", "message": "This application will be removed. The resident would need to apply again.", "confirmLabel": "Reject request", "destructive": true})) return;
     
     fetch('/api/admin/residents/reject', {
         method: 'POST',
@@ -851,8 +851,8 @@ function approveGuard(userId) {
     .catch(err => showToast('Error approving guard', 'error'));
 }
 
-function rejectGuard(userId) {
-    if (!confirm('Are you sure you want to reject this guard?')) return;
+async function rejectGuard(userId) {
+    if (!await window.urvoicDialog.confirm({"title": "Reject guard request?", "message": "This application will be removed. The guard would need to apply again.", "confirmLabel": "Reject request", "destructive": true})) return;
     
     fetch('/api/admin/guards/reject', {
         method: 'POST',
@@ -890,8 +890,8 @@ function approveJoinRequest(requestId) {
     .catch(err => showToast('Error approving request', 'error'));
 }
 
-function rejectJoinRequest(requestId) {
-    if (!confirm('Are you sure you want to reject this request?')) return;
+async function rejectJoinRequest(requestId) {
+    if (!await window.urvoicDialog.confirm({"title": "Reject join request?", "message": "The applicant will not receive access to your society.", "confirmLabel": "Reject request", "destructive": true})) return;
     
     fetch('/api/admin/reject-join-request', {
         method: 'POST',
@@ -910,8 +910,8 @@ function rejectJoinRequest(requestId) {
     .catch(err => showToast('Error rejecting request', 'error'));
 }
 
-function promoteResident(userId) {
-    if (!confirm('Promote this resident to Admin?')) return;
+async function promoteResident(userId) {
+    if (!await window.urvoicDialog.confirm({"title": "Make this resident an admin?", "message": "They will receive permissions to manage this society.", "confirmLabel": "Make admin", "destructive": false})) return;
     
     fetch('/api/admin/promote-resident', {
         method: 'POST',
@@ -930,8 +930,8 @@ function promoteResident(userId) {
     .catch(err => showToast('Error promoting resident', 'error'));
 }
 
-function demoteAdmin(userId) {
-    if (!confirm('Demote this Admin back to Resident?')) return;
+async function demoteAdmin(userId) {
+    if (!await window.urvoicDialog.confirm({"title": "Remove admin access?", "message": "They will keep resident access, but lose their society admin permissions.", "confirmLabel": "Remove admin access", "destructive": true})) return;
     
     fetch('/api/admin/demote-admin', {
         method: 'POST',
@@ -1003,8 +1003,8 @@ function editAnnouncement(id) {
     document.getElementById('create-announcement-form').dataset.editId = id;
 }
 
-function deleteAnnouncement(id) {
-    if (!confirm('Are you sure you want to delete this announcement?')) return;
+async function deleteAnnouncement(id) {
+    if (!await window.urvoicDialog.confirm({"title": "Delete announcement?", "message": "This notice will be removed from your society’s announcements.", "confirmLabel": "Delete announcement", "destructive": true})) return;
     
     fetch(`/api/announcements/${id}`, { method: 'DELETE' })
         .then(res => res.json())
@@ -1154,8 +1154,8 @@ function updateRequestStatus(requestId, status) {
     .catch(err => showToast('Error updating status', 'error'));
 }
 
-function deleteRequest(requestId) {
-    if (!confirm('Are you sure you want to delete this request?')) return;
+async function deleteRequest(requestId) {
+    if (!await window.urvoicDialog.confirm({"title": "Delete maintenance request?", "message": "This maintenance request will be removed.", "confirmLabel": "Delete request", "destructive": true})) return;
     
     fetch(`/api/maintenance-requests/${requestId}`, {
         method: 'DELETE'
@@ -1734,7 +1734,10 @@ async function loadAdminRecords(only) {
                 const row = document.createElement('li'), name = document.createElement('span'), remove = document.createElement('button');
                 name.textContent = config.label(item); remove.type = 'button'; remove.className = 'btn-secondary'; remove.textContent = 'Remove'; remove.setAttribute('aria-label','Remove '+config.label(item));
                 remove.addEventListener('click', async () => {
-                    if (!confirm('Remove this record?')) return;
+                    if (!await window.urvoicDialog.confirm({
+                        title: 'Remove record?', message: config.label(item) + ' will be removed from your profile.',
+                        confirmLabel: 'Remove record', destructive: true
+                    })) return;
                     remove.disabled = true;
                     try { await adminRequest(config.url+'/'+Number(item.id),{method:'DELETE'}); loadAdminRecords(kind); }
                     catch (error) { remove.disabled = false; showToast(error.message || 'Could not remove the record.', 'error'); }

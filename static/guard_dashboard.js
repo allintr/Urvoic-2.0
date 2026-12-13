@@ -41,11 +41,29 @@ function initBackButtonHandling() {
     });
 }
 
+let logoutInProgress = false;
+
 function showLogoutConfirmation() {
-    if (confirm('Do you want to logout or exit?')) {
-        fetch('/api/logout', {method: 'POST'})
-            .then(() => { window.location.href = '/'; })
-            .catch(err => showToast('Logout failed', 'error'));
+    return requestLogout(true);
+}
+
+async function requestLogout(confirmFirst = false) {
+    if (logoutInProgress) return;
+    logoutInProgress = true;
+    try {
+        if (confirmFirst && !await window.urvoicDialog.confirm({
+            title: 'Log out of Urvoic?',
+            message: 'You will need to sign in again to access this workspace.',
+            confirmLabel: 'Log out',
+            cancelLabel: 'Stay signed in',
+        })) return;
+        const response = await fetch('/api/logout', {method: 'POST'});
+        if (!response.ok && response.status !== 401) throw new Error();
+        window.location.href = '/';
+    } catch {
+        showToast('Could not log out. Try again.', 'error');
+    } finally {
+        logoutInProgress = false;
     }
 }
 
@@ -122,9 +140,7 @@ function initLogout() {
     if (logoutBtn) {
         logoutBtn.addEventListener('click', (e) => {
             e.preventDefault();
-            fetch('/api/logout', {method: 'POST'})
-            .then(() => { window.location.href = '/'; })
-            .catch(err => showToast('Logout failed', 'error'));
+            requestLogout();
         });
     }
 }

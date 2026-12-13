@@ -45,14 +45,25 @@ function initBackButtonHandling() {
     });
 }
 
-function showLogoutConfirmation() {
-    if (confirm('Do you want to logout or exit?')) {
-        fetch('/api/logout', {method: 'POST'})
-            .then(response => {
-                if (!response.ok && response.status !== 401) throw new Error('Logout failed');
-                window.location.href = '/';
-            })
-            .catch(err => showToast('Logout failed', 'error'));
+let residentLogoutPending = false;
+async function showLogoutConfirmation() {
+    if (residentLogoutPending) return;
+    residentLogoutPending = true;
+    try {
+        const approved = await window.urvoicDialog.confirm({
+            title: 'Sign out?',
+            message: 'You can sign back in to your resident workspace any time.',
+            confirmLabel: 'Sign out',
+            cancelLabel: 'Stay signed in'
+        });
+        if (!approved) return;
+        const response = await fetch('/api/logout', {method: 'POST'});
+        if (!response.ok && response.status !== 401) throw new Error('Logout failed');
+        window.location.assign('/');
+    } catch {
+        showToast('Could not sign out. Please try again.', 'error');
+    } finally {
+        residentLogoutPending = false;
     }
 }
 
@@ -286,9 +297,20 @@ async function saveResidentRecord(event) {
     }
 }
 
+const residentPendingDeletes = new Set();
+
 async function removeResidentRecord(path, label, reload) {
-    if (!confirm(`Remove this ${label}?`)) return;
+    if (residentPendingDeletes.has(path)) return;
+    residentPendingDeletes.add(path);
     try {
+        const approved = await window.urvoicDialog.confirm({
+            title: `Remove ${label}?`,
+            message: `This ${label} will no longer appear in your household records.`,
+            confirmLabel: 'Remove',
+            cancelLabel: 'Keep record',
+            destructive: true
+        });
+        if (!approved) return;
         const response = await fetch(path, {method: 'DELETE'});
         const result = await response.json();
         if (!response.ok || !result.success) throw new Error(result.message);
@@ -296,6 +318,8 @@ async function removeResidentRecord(path, label, reload) {
         showToast('Removed.', 'success');
     } catch (error) {
         showToast(error.message || `Could not remove this ${label}.`, 'error');
+    } finally {
+        residentPendingDeletes.delete(path);
     }
 }
 function deleteFamilyMember(id) {
@@ -502,26 +526,29 @@ function displayResidentRequests(requests) {
     window.lucide?.createIcons();
 }
 
-function deleteMaintenanceRequest(requestId, requestTitle) {
-    if (!confirm(`Are you sure you want to delete "${requestTitle}"?`)) {
-        return;
+async function deleteMaintenanceRequest(requestId, requestTitle) {
+    const path = `/api/maintenance-requests/${requestId}`;
+    if (residentPendingDeletes.has(path)) return;
+    residentPendingDeletes.add(path);
+    try {
+        const approved = await window.urvoicDialog.confirm({
+            title: 'Delete maintenance request?',
+            message: `“${requestTitle || 'This request'}” will be permanently removed.`,
+            confirmLabel: 'Delete request',
+            cancelLabel: 'Keep request',
+            destructive: true
+        });
+        if (!approved) return;
+        const response = await fetch(path, {method: 'DELETE'});
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message);
+        showToast('Request deleted successfully', 'success');
+        loadResidentMaintenanceRequests();
+    } catch (error) {
+        showToast(error.message || 'Could not delete the request.', 'error');
+    } finally {
+        residentPendingDeletes.delete(path);
     }
-    
-    fetch(`/api/maintenance-requests/${requestId}`, {
-        method: 'DELETE'
-    })
-    .then(res => res.json())
-    .then(data => {
-        if (data.success) {
-            showToast('Request deleted successfully', 'success');
-            loadResidentMaintenanceRequests();
-        } else {
-            showToast(data.message || 'Failed to delete request', 'error');
-        }
-    })
-    .catch(err => {
-        showToast('Error deleting request', 'error');
-    });
 }
 
 function loadResidentVisitors() {
@@ -1218,18 +1245,10 @@ function initProfileEdit() {
 
 // --- LOGOUT ---
 function initLogout() {
-    const logoutBtn = document.querySelector('.btn-logout');
-    if (logoutBtn) {
-        logoutBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            fetch('/api/logout', {method: 'POST'})
-            .then(response => {
-                if (!response.ok && response.status !== 401) throw new Error('Logout failed');
-                window.location.href = '/';
-            })
-            .catch(err => showToast('Logout failed', 'error'));
-        });
-    }
+    document.querySelector('.btn-logout')?.addEventListener('click', event => {
+        event.preventDefault();
+        void showLogoutConfirmation();
+    });
 }
 
 // --- Socket.IO for Real-Time Updates ---

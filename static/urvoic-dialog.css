@@ -1,0 +1,32 @@
+.urv-dialog {
+    box-sizing: border-box;
+    width: min(440px, calc(100vw - 28px));
+    max-height: calc(100dvh - 28px);
+    padding: 0;
+    color: #182c24;
+    border: 1px solid #dce6df;
+    border-radius: 16px;
+    background: #fff;
+    box-shadow: 0 18px 56px #102e2440;
+}
+.urv-dialog::backdrop { background: #132c23a0; }
+.urv-dialog [hidden] { display: none !important; }
+.urv-dialog-form { padding: clamp(16px, 5vw, 25px); overflow-wrap: anywhere; }
+.urv-dialog-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 10px; background: #e5f3eb; color: #125640; }
+.urv-dialog h2 { margin: 12px 0 6px; font-size: 1.25rem; line-height: 1.3; font-weight: 750; }
+.urv-dialog p { margin: 0; color: #476158; font-size: .93rem; line-height: 1.55; white-space: pre-line; }
+.urv-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 21px; }
+.urv-dialog-actions button { box-sizing: border-box; font: inherit; font-size: .88rem; font-weight: 680; width: auto; min-height: 42px; border-radius: 8px; padding: 8px 14px; margin: 0; cursor: pointer; white-space: normal; }
+.urv-dialog-cancel { background: #fff; border: 1px solid #b4cabe; color: #254f3f; }
+.urv-dialog-cancel:hover { background: #edf6f0; }
+.urv-dialog-submit { background: #12624a; border: 1px solid #12624a; color: #fff; }
+.urv-dialog-submit:hover { background: #0f503d; }
+.urv-dialog.is-destructive .urv-dialog-submit { background: #a12631; border-color: #a12631; }
+.urv-dialog.is-destructive .urv-dialog-submit:hover { background: #861c26; border-color: #861c26; }
+.urv-dialog.is-destructive .urv-dialog-icon { background: #fff0f1; color: #a12631; }
+.urv-dialog :is(button,input,textarea):focus-visible { outline: 2px solid #16805e; outline-offset: 2px; }
+.urv-dialog-input { margin-top: 13px; }
+.urv-dialog-input label { display: block; margin-bottom: 6px; color: #182c24; font-size: .88rem; font-weight: 650; }
+.urv-dialog-field :is(input,textarea) { box-sizing: border-box; width: 100%; max-width: none; margin: 0; min-height: 42px; border: 1px solid #b4cabe; border-radius: 8px; background: #fff; padding: 8px 10px; color: #182c24; font: inherit; }
+.urv-dialog-field textarea { min-height: 90px; resize: vertical; }
+.urv-dialog p.urv-dialog-error { color: #a12631; font-size: .85rem; margin-top: 6px; }

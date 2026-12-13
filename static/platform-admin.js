@@ -37,12 +37,12 @@ async function api(url, method = 'GET', body) {
     return result;
 }
 
-function action(label, url, method, body, prompt) {
+function action(label, url, method, body, confirmation) {
     const control = document.createElement('button');
     control.type = 'button';
     control.textContent = label;
     control.addEventListener('click', async () => {
-        if (prompt && !window.confirm(prompt)) return;
+        if (control.disabled || (confirmation && !await window.urvoicDialog.confirm(confirmation))) return;
         control.disabled = true;
         try {
             const result = await api(url, method, typeof body === 'function' ? body() : body);
@@ -63,7 +63,11 @@ function drawAccounts() {
     ).map(account => makeRow(account.name,
         [account.email, account.role, account.society, account.approved ? 'Active' : 'Inactive'].filter(Boolean).join(' · '),
         [action(account.approved ? 'Suspend' : 'Enable', '/api/super-admin/accounts/' + account.id, 'PUT',
-            {active: !account.approved}, account.approved ? 'Suspend access for this account?' : '')])));
+            {active: !account.approved}, account.approved ? {
+                title: 'Suspend account?',
+                message: `${account.name} will lose access to Urvoic until you enable this account again.`,
+                confirmLabel: 'Suspend account', destructive: true
+            } : null)])));
 }
 
 const billForm = document.getElementById('platform-bill-form');
@@ -209,7 +213,11 @@ async function refresh(message) {
             ]);
         }));
         setRows('memberships', overview.memberships.map(item => makeRow(item.business, item.society, [
-            action('Revoke', '/api/super-admin/business-memberships/' + item.id, 'DELETE', null, 'Remove this business membership?')
+            action('Revoke', '/api/super-admin/business-memberships/' + item.id, 'DELETE', null, {
+                title: 'Revoke membership?',
+                message: `${item.business} will lose its approved placement in ${item.society}.`,
+                confirmLabel: 'Revoke membership', destructive: true
+            })
         ])));
         drawSocietyDirectory();
         loadPlatformBills();

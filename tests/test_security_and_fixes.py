@@ -639,6 +639,20 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
         data = client.get('/api/societies', query_string={'search': 'No place & QA'}).get_json()
         self.assertEqual(data['societies'], [])
 
+    def test_platform_pages_avoid_browser_native_dialogs(self):
+        import re
+        from pathlib import Path
+        base = Path(__file__).resolve().parents[1]
+        # Ignore calls on scoped application helpers such as window.urvoicDialog.confirm.
+        native_dialog = re.compile(r"(?:(?<![.\w])|\b(?:window|globalThis)\.)(?:alert|confirm|prompt)\s*\(")
+        paths = list((base / 'static').glob('*.js')) + list((base / 'templates').glob('*.html'))
+        for path in paths:
+            self.assertIsNone(native_dialog.search(path.read_text()), path.name)
+        for role in ('admin', 'super_admin', 'resident', 'guard', 'business'):
+            template = (base / 'templates' / (role + '_dashboard.html')).read_text()
+            self.assertIn('/static/urvoic-dialog.js', template)
+            self.assertIn('/static/urvoic-dialog.css', template)
+
     def test_society_registration_forms_location_and_optional_counts(self):
         client = app.test_client()
         page = client.get('/').get_data(as_text=True)
