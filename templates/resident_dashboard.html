@@ -13,7 +13,7 @@
     <script src="/static/urvoic-chat.js?v=1" defer></script>
     <link rel="stylesheet" href="/static/urvoic-dialog.css?v=1">
     <script src="/static/urvoic-dialog.js?v=1" defer></script>
-    <script src="/static/resident_dashboard.js?v=payment-proof-1" defer></script>
+    <script src="/static/resident_dashboard.js?v=society-maintenance-1" defer></script>
     <link rel="stylesheet" href="/static/dashboard-interactions.css?v=notice-layout-1">
     <script src="/static/dashboard-interactions.js?v=photo-compression-1" defer></script>
     <link rel="icon" href="/static/urvoic-mark.png">
@@ -159,21 +159,12 @@
                        <i data-lucide="arrow-left"></i>
                   </button>
                   <div class="page-header-icon"> <i data-lucide="wrench"></i> </div>
-                  <div> <h1 class="page-title">Maintenance Request</h1> <p class="page-subtitle">Submit a new request or view public issues</p> </div>
+                  <div> <h1 class="page-title">Society Maintenance</h1> <p class="page-subtitle">Report a society issue or track an existing request</p> </div>
               </div>
               <div class="resident-view-grid">
               <section class="page-card resident-view-panel resident-view-form">
-                  <div class="resident-section-head"><h2>Create a request</h2><p>Choose who can see the request and describe what needs attention.</p></div>
+                  <div class="resident-section-head"><h2>Create a request</h2><p>Requests are visible to members of your society. Avoid adding personal details.</p></div>
                   <form onsubmit="handleFormSubmit(event, 'Request Submitted!')">
-                      <div class="form-group">
-                          <label>Request Type</label>
-                          <div class="form-toggle" id="maintenanceScopeToggle">
-                              <button type="button" class="toggle-btn active" data-value="society">Society (Public)</button>
-                              <button type="button" class="toggle-btn" data-value="private">Private (Personal)</button>
-                          </div>
-                          <p style="font-size:12px; color:var(--muted); margin-top:5px;">*Society requests are visible to all. Private are assigned to service providers.</p>
-                      </div>
-
                       <div class="form-group">
                           <label for="category">Category</label>
                           <select id="category" class="form-input" required>
@@ -183,7 +174,7 @@
                       </div>
                       <div class="form-group">
                           <label for="description">Describe the Issue</label>
-                          <textarea id="description" class="form-input" rows="5" placeholder="e.g., The kitchen sink is leaking or My parking spot was taken..." required></textarea>
+                          <textarea id="description" class="form-input" rows="5" placeholder="e.g., The lift in Block A is not working" required></textarea>
                       </div>
                       <div class="form-group">
                           <label for="upload">Upload Photo (Optional)</label>
@@ -194,28 +185,20 @@
                       <button type="submit" class="form-submit-btn">Submit Request</button>
                   </form>
               </section>
-              <section class="resident-view-panel resident-view-feed">
-              
-              <div class="form-toggle" id="requestTypeToggle" style="margin: 20px 0;">
-                  <button type="button" class="toggle-btn active" data-value="public">Public Requests</button>
-                  <button type="button" class="toggle-btn" data-value="private">My Private Requests</button>
-              </div>
-              
-              <div id="public-requests-section">
-                  <h2 class="feed-title">Public Requests</h2>
+              <section class="resident-view-panel resident-view-feed" aria-labelledby="society-requests-title">
+                  <h2 class="feed-title" id="society-requests-title">Society requests</h2>
                   <div class="item-grid" id="public-requests-grid">
-                      <p style="text-align:center;color:#999;padding:20px;">Loading public requests...</p>
+                      <p class="resident-empty">Loading society requests…</p>
                   </div>
-              </div>
-              
-              <div id="private-requests-section" style="display:none;">
-                  <h2 class="feed-title">My Private Requests</h2>
-                  <div class="item-grid" id="private-requests-grid">
-                      <p style="text-align:center; color:var(--muted); padding:20px;">No private requests. Create one above!</p>
-                  </div>
-              </div>
               </section>
               </div>
+              <details class="resident-view-panel resident-view-wide" id="resident-my-requests">
+                  <summary>My requests</summary>
+                  <p>Track requests you submitted, including older ones.</p>
+                  <div class="item-grid" id="resident-requests-list" aria-live="polite">
+                      <p class="resident-empty">Loading your requests…</p>
+                  </div>
+              </details>
           </div>
       </main>
   </div> 
@@ -657,7 +640,7 @@
               </div>
 
               <div class="resident-directory-tools">
-                <div class="resident-section-head"><h2>Approved directory</h2><p>Filter by services available in your society.</p></div>
+                <div class="resident-section-head"><h2>Approved directory</h2><p>Browse approved providers. For society maintenance, submit a request and your Admin can assign the work.</p></div>
                 <div><label for="resident-provider-category">Service category</label>
                   <select id="resident-provider-category" class="form-input" onchange="filterServices(this.value)" disabled><option value="">All categories</option></select>
                 </div>
@@ -693,26 +676,6 @@
       <div class="resident-dialog-actions"><button class="btn-secondary" type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="btn-primary" type="submit">Add vehicle</button></div>
     </form>
   </dialog>
-  <div id="assignment-modal" class="modal-overlay">
-      <div class="modal-box">
-          <div class="modal-header">
-              <h3>Assign Task</h3>
-              <button class="icon-btn" onclick="closeAssignmentModal()"><i data-lucide="x"></i></button>
-          </div>
-          <div class="modal-body">
-              <p style="margin-bottom:10px;">Select a <strong>Private Request</strong> to assign to <span id="modal-provider-name" style="color:#00b67a; font-weight:bold;"></span>:</p>
-              <div id="modal-request-list" class="modal-list">
-                  </div>
-              <div id="empty-state-msg" style="display:none; text-align:center; color:#666; padding:10px;">
-                  No private requests found. Please create one first.
-              </div>
-          </div>
-          <div class="modal-footer">
-              <button class="btn-cancel" onclick="closeAssignmentModal()">Cancel</button>
-              <button class="btn-save" onclick="confirmAssignment()">Confirm</button>
-          </div>
-      </div>
-  </div>
   
 </div> 
 <div id="visitor-request-modal" class="modal-overlay" style="z-index: 9999;">

@@ -1199,7 +1199,10 @@ def transfer_main_admin():
 def create_maintenance_request():
     if not is_household_user(current_user) or not current_user.society_name:
         return jsonify({'success': False, 'message': 'Only society residents can open a request'}), 403
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
+    resident = current_user.role == 'resident'
+    if resident and (data.get('request_type') != 'public' or data.get('is_public', True) is not True):
+        return jsonify({'success': False, 'message': 'Private requests are no longer available. Submit a Society Maintenance request.'}), 400
     try:
         photo = prepare_photo(data.get('photo'))
     except ValueError as error:
@@ -1209,13 +1212,13 @@ def create_maintenance_request():
         title=data['title'],
         photo=photo,
         description=data['description'],
-        request_type=data['request_type'],
+        request_type='public' if resident else data['request_type'],
         society_name=current_user.society_name,
         flat_number=current_user.flat_number,
         created_by_id=current_user.id,
         status='pending',
         current_status='Open',
-        is_public=data.get('is_public', False)
+        is_public=True if resident else data.get('is_public', False)
     )
 
     request_obj.photo = store_photo(request_obj.photo)
@@ -1253,6 +1256,8 @@ def get_maintenance_requests():
     else:
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
 
+    if request.args.get('mine') == '1':
+        query = query.filter_by(created_by_id=current_user.id)
     if request_type:
         query = query.filter_by(request_type=request_type)
     if status:

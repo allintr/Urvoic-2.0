@@ -331,7 +331,6 @@ function deleteVehicle(id) {
 
 // --- Global Data State for Assignments ---
 let maintenanceRequests = [];
-let selectedProviderName = "";
 
 // --- Data for Info Pages (Footer Links) ---
 const pageData = {
@@ -471,16 +470,21 @@ function showServiceProvidersPage() {
 }
 
 function loadResidentMaintenanceRequests() {
-    renderPrivateRequests();
     renderPublicRequests();
-    fetch('/api/maintenance-requests')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                displayResidentRequests(data.requests || []);
-            }
-        })
-        .catch(err => console.log('Error loading requests'));
+    if (document.getElementById('resident-my-requests')?.open) loadMyMaintenanceRequests();
+}
+
+async function loadMyMaintenanceRequests() {
+    const container = document.getElementById('resident-requests-list');
+    if (!container) return;
+    try {
+        const response = await fetch('/api/maintenance-requests?mine=1', {cache: 'no-store'});
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error();
+        displayResidentRequests(data.requests || []);
+    } catch {
+        container.textContent = 'Your requests could not load. Close and reopen My requests to retry.';
+    }
 }
 
 function displayResidentRequests(requests) {
@@ -488,7 +492,7 @@ function displayResidentRequests(requests) {
     if (!container) return;
     
     if (requests.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No maintenance requests yet. Create one using the form above!</p>';
+        container.innerHTML = '<p class="resident-empty">You haven’t submitted any maintenance requests yet.</p>';
         return;
     }
     
@@ -509,8 +513,8 @@ function displayResidentRequests(requests) {
                     <h4>${escapeHtml(r.title)}</h4>
                     <div class="request-actions">
                         <span class="status-badge ${statusClass}">${escapeHtml((r.status || '').replace('_', ' '))}</span>
-                        <button class="btn-delete-request" data-title="${escapeHtml(r.title)}" onclick="deleteMaintenanceRequest(${Number(r.id)}, this.dataset.title)" title="Delete request">
-                            <i data-lucide="trash-2"></i>
+                        <button class="btn-delete-request" data-title="${escapeHtml(r.title)}" onclick="deleteMaintenanceRequest(${Number(r.id)}, this.dataset.title)" type="button" aria-label="Delete request" title="Delete request">
+                            <i data-lucide="trash-2" aria-hidden="true"></i>
                         </button>
                     </div>
                 </div>
@@ -934,17 +938,12 @@ function displayServiceProviders(providers) {
                 </div>
                 <div class="provider-footer">
                     <div class="provider-rating"><i data-lucide="star" fill="#ffc107" stroke="#ffc107"></i> ${p.average_rating ? Number(p.average_rating).toFixed(1) : 'N/A'}</div>
-                    <button class="btn-assign" data-name="${escapeHtml(p.business_name)}" data-cat="${escapeHtml(p.business_category || 'Service')}" onclick="openAssignmentModal(${Number(p.id)}, this.dataset.name, this.dataset.cat)">Assign Work</button>
                 </div>
             </div>
         `;
     }).join('');
     filterServices(picker.value);
     window.lucide?.createIcons();
-}
-
-function requestService(businessId, businessName) {
-    showToast(`Requesting service from ${businessName}...`, 'success');
 }
 
 function openChat(groupName, groupId, restore = false) {
@@ -1023,69 +1022,6 @@ function filterServices(category) {
     });
 }
 
-// --- Public/Private Request Toggle ---
-function initRequestTypeToggle() {
-    const toggle = document.getElementById('requestTypeToggle');
-    if (!toggle) return;
-    const buttons = toggle.querySelectorAll('.toggle-btn');
-    const publicSection = document.getElementById('public-requests-section');
-    const privateSection = document.getElementById('private-requests-section');
-    
-    buttons.forEach(btn => {
-        btn.addEventListener('click', () => {
-            buttons.forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            
-            if (btn.dataset.value === 'public') {
-                publicSection.style.display = 'block';
-                privateSection.style.display = 'none';
-            } else {
-                publicSection.style.display = 'none';
-                privateSection.style.display = 'block';
-                renderPrivateRequests();
-            }
-        });
-    });
-}
-
-function renderPrivateRequests() {
-    const grid = document.getElementById('private-requests-grid');
-    
-    fetch('/api/maintenance-requests?type=private')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                const myReqs = data.requests || [];
-                
-                if (myReqs.length === 0) {
-                    grid.innerHTML = '<p style="text-align:center; color:var(--muted); padding:20px;">No private requests yet.</p>';
-                    return;
-                }
-                
-                grid.innerHTML = myReqs.map(req => `
-                    <div class="request-card">
-                        <div class="request-header">
-                            <div class="profile-pic-placeholder-sm" style="background-color: #eaf2ff;">P</div>
-                            <div>
-                                <span class="request-user">Your Request</span>
-                                <span class="request-flat">${escapeHtml(req.title)}</span>
-                            </div>
-                            <span class="request-status status-${escapeHtml(req.status || 'pending')}">${escapeHtml(req.status || 'Pending')}</span>
-                        </div>
-                        <div class="request-body">
-                            <p>${escapeHtml(req.description)}</p>
-                            ${renderContentPhoto(req.photo_url)}
-                        </div>
-                        <div class="request-actions">
-                            ${req.assigned_business_name ? `<span style="font-size:12px; color:var(--brand);">Assigned to: ${escapeHtml(req.assigned_business_name)}</span>` : '<span style="font-size:12px; color:var(--muted);">Not assigned</span>'}
-                        </div>
-                    </div>
-                `).join('');
-            }
-        })
-        .catch(err => console.log('Error loading private requests'));
-}
-
 function renderPublicRequests() {
     const grid = document.getElementById('public-requests-grid');
     
@@ -1096,7 +1032,7 @@ function renderPublicRequests() {
                 const publicReqs = data.requests || [];
                 
                 if (publicReqs.length === 0) {
-                    grid.innerHTML = '<p style="text-align:center; color:var(--muted); padding:20px;">No public requests yet.</p>';
+                    grid.innerHTML = '<p class="resident-empty">No society requests yet.</p>';
                     return;
                 }
                 
@@ -1176,93 +1112,6 @@ function loadPublicReviews() {
         .catch(err => console.log('Error loading reviews'));
 }
 
-// --- Assignment Modal Logic ---
-let selectedBusinessId = null;
-
-function openAssignmentModal(businessId, providerName, type) {
-    selectedBusinessId = businessId;
-    selectedProviderName = providerName;
-    document.getElementById('modal-provider-name').innerText = providerName;
-    
-    const list = document.getElementById('modal-request-list');
-    const emptyMsg = document.getElementById('empty-state-msg');
-    list.innerHTML = '<p style="text-align:center;color:#999;">Loading your private requests...</p>';
-    emptyMsg.style.display = 'none';
-    
-    fetch('/api/maintenance-requests?type=private')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                const myReqs = (data.requests || []).filter(r => 
-                    r.request_type === 'private' && !r.assigned_business_id
-                );
-                
-                if (myReqs.length === 0) {
-                    list.innerHTML = '';
-                    emptyMsg.style.display = 'block';
-                } else {
-                    list.innerHTML = '';
-                    emptyMsg.style.display = 'none';
-                    myReqs.forEach(req => {
-                        const div = document.createElement('label');
-                        div.className = 'selection-label';
-                        div.innerHTML = `
-                            <input type="radio" name="jobId" value="${Number(req.id)}" class="selection-radio">
-                            <div>
-                                <div style="font-weight:600; font-size:14px;">${escapeHtml(req.title)}</div>
-                                <div style="font-size:12px; color:#666;">${escapeHtml(req.description ? req.description.substring(0, 50) + '...' : '')}</div>
-                            </div>
-                        `;
-                        list.appendChild(div);
-                    });
-                }
-            }
-        })
-        .catch(err => {
-            list.innerHTML = '<p style="color:#999;">Error loading requests</p>';
-        });
-    
-    document.getElementById('assignment-modal').classList.add('active');
-}
-
-function closeAssignmentModal() {
-    document.getElementById('assignment-modal').classList.remove('active');
-}
-
-function confirmAssignment() {
-    const selected = document.querySelector('input[name="jobId"]:checked');
-    if (!selected) {
-        showToast("Please select a request first", "error");
-        return;
-    }
-    
-    if (!selectedBusinessId) {
-        showToast("No business selected", "error");
-        return;
-    }
-    
-    const requestId = selected.value;
-    
-    fetch(`/api/maintenance-requests/${requestId}/assign`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ business_id: selectedBusinessId })
-    })
-    .then(res => res.json())
-    .then(data => {
-        if (data.success) {
-            closeAssignmentModal();
-            showToast(`Work assigned to ${selectedProviderName}!`, "success");
-            loadResidentMaintenanceRequests();
-        } else {
-            showToast(data.message || "Failed to assign work", "error");
-        }
-    })
-    .catch(err => {
-        showToast("Error assigning work", "error");
-    });
-}
-
 // --- Search Functions ---
 function focusSearch() {
     showDashboardPage();
@@ -1305,14 +1154,12 @@ async function handleFormSubmit(event) {
     try {
         const category = form.querySelector('#category');
         const reviewCategory = form.querySelector('#review-category');
-        const scope = document.querySelector('#maintenanceScopeToggle .toggle-btn.active')?.dataset.value;
         let target;
         let body;
-        if (category && scope) {
-            const isPublic = scope === 'society';
+        if (category) {
             target = '/api/maintenance-requests';
             body = {title: category.selectedOptions[0]?.textContent.trim(), description: form.querySelector('#description').value.trim(),
-                request_type: isPublic ? 'public' : 'private', is_public: isPublic,
+                request_type: 'public', is_public: true,
                 photo: await window.readUrvoicPhoto(form.querySelector('#upload')?.files[0])};
         } else if (reviewCategory) {
             const rating = Number(form.querySelector('#starRatingInput')?.value);
@@ -1554,18 +1401,6 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
     
-    // --- Maintenance Scope Toggle Script ---
-    const maintenanceScopeToggle = document.getElementById('maintenanceScopeToggle');
-    if (maintenanceScopeToggle) {
-        const buttons = maintenanceScopeToggle.querySelectorAll('.toggle-btn');
-        buttons.forEach(btn => {
-            btn.addEventListener('click', () => {
-                buttons.forEach(b => b.classList.remove('active'));
-                btn.classList.add('active');
-            });
-        });
-    }
-    
     // --- Visitor Page Toggle Script ---
     const visitorToggle = document.getElementById('visitorToggle');
     if (visitorToggle) {
@@ -1591,7 +1426,9 @@ document.addEventListener('DOMContentLoaded', function() {
     document.getElementById('review-category')?.addEventListener('change', loadBusinessesForReview);
     initAnnouncementButtons();
     initProfileEdit();
-    initRequestTypeToggle();
+    document.getElementById('resident-my-requests')?.addEventListener('toggle', event => {
+        if (event.currentTarget.open) loadMyMaintenanceRequests();
+    });
     initRatingStars();
 
     initBackButtonHandling();

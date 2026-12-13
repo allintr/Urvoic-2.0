@@ -296,6 +296,45 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
             member_socket.disconnect()
             other_socket.disconnect()
 
+    def test_resident_can_only_create_society_maintenance_and_keeps_own_history(self):
+        with app.app_context():
+            old = MaintenanceRequest(title='Previous private request', description='Existing legacy request',
+                                     request_type='private', is_public=False, created_by_id=self.ids['res_a'],
+                                     society_name='Alpha Society', status='pending')
+            peer = User(email='maintenance-peer@test.com', full_name='Maintenance Peer', phone='',
+                        role='resident', user_type='resident', is_approved=True,
+                        society_name='Alpha Society', flat_number='A-103')
+            peer.set_password('pass123')
+            db.session.add_all([old, peer])
+            db.session.commit()
+            old_id = old.id
+        owner, peer, admin, foreign = (app.test_client() for _ in range(4))
+        for client, email in ((owner, 'res_a'), (peer, 'maintenance-peer'),
+                              (admin, 'admin_a'), (foreign, 'res_b')):
+            self.assertEqual(self.login_as(client, f'{email}@test.com').status_code, 200)
+        page = owner.get('/dashboard/resident').get_data(as_text=True)
+        self.assertNotIn('Private (Personal)', page)
+        self.assertNotIn('My Private Requests', page)
+        self.assertIn('id="resident-my-requests"', page)
+        url = '/api/maintenance-requests'
+        base = {'title': 'Lift issue', 'description': 'Lift stops at ground floor'}
+        for attempts in ({'request_type': 'private', 'is_public': False},
+                         {'request_type': 'public', 'is_public': False},
+                         {'request_type': 'private', 'is_public': True}, {}):
+            self.assertEqual(owner.post(url, json={**base, **attempts}).status_code, 400)
+        created = owner.post(url, json={**base, 'request_type': 'public', 'is_public': True})
+        self.assertEqual(created.status_code, 200)
+        new_id = created.get_json()['request_id']
+        def ids(client, suffix=''):
+            return {record['id'] for record in client.get(url + suffix).get_json()['requests']}
+        self.assertEqual(ids(owner, '?mine=1'), {old_id, new_id})
+        self.assertNotIn(old_id, ids(owner, '?type=public'))
+        self.assertNotIn(old_id, ids(peer))
+        self.assertIn(new_id, ids(peer, '?type=public'))
+        self.assertNotIn(new_id, ids(foreign))
+        self.assertIn(old_id, ids(admin))
+        self.assertIn(new_id, ids(admin))
+
     def test_society_admin_can_create_and_assign_maintenance_from_own_workspace(self):
         admin, other, resident, provider = (app.test_client() for _ in range(4))
         for client, address in ((admin, 'admin_a@test.com'), (other, 'res_b@test.com'),
