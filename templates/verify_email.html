@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>Verify your email | Urvoic</title>
+    <link rel="icon" href="/static/urvoic-mark.png">
+    <link rel="stylesheet" href="/static/style.css?v=auth-email-1">
+    <link rel="stylesheet" href="/static/workspace.css">
+    <script src="/static/verify-email.js?v=1" defer></script>
+</head>
+<body class="public-site verification-page">
+    <main class="verification-card">
+        <img src="/static/urvoic-mark.png" alt="Urvoic" width="40" height="40">
+        {% if state == 'confirm' %}
+            <h1>Verify your email</h1>
+            <p id="verification-page-status">Select the button below to confirm your email address for Urvoic.</p>
+            <form action="/verify-email" method="post" id="verifyAccountForm">
+                <input type="hidden" name="token" value="{{ token or '' }}">
+                <button type="submit" class="form-submit-btn"{% if not token %} disabled{% endif %}>Verify email address</button>
+            </form>
+            <a href="/?verify=1">Request another verification email</a>
+        {% elif state in ('verified', 'already') %}
+            <h1>Email verified</h1>
+            {% if approval_required %}
+                <p>Your email address is verified. Your society admin still needs to approve your request before you can sign in.</p>
+            {% else %}
+                <p>Your email address is verified. You can now sign in with your email and password.</p>
+            {% endif %}
+            <a href="/?signin=1">Go to sign in</a>
+        {% else %}
+            <h1>This verification link isn’t valid</h1>
+            <p>The link may have expired or been replaced. Request a new one to verify your email.</p>
+            <a href="/?verify=1">Request another verification email</a>
+        {% endif %}
+    </main>
+</body>
+</html>

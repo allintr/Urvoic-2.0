@@ -21,9 +21,11 @@ from sqlalchemy import case, func, inspect, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import deferred
 import smtplib
+import ssl
 from email.message import EmailMessage
-from urllib.parse import quote_plus
+from urllib.parse import quote, quote_plus, urlsplit
 from dotenv import load_dotenv
+from itsdangerous import BadData, URLSafeTimedSerializer
 from media_storage import MediaStorageError, delete_photo, read_photo, store_photo
 from datetime import timedelta, datetime
 from io import BytesIO
@@ -98,7 +100,7 @@ def add_header(response):
     response.headers['Expires'] = '0'
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['X-Frame-Options'] = 'DENY'
-    response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+    response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
     return response
 
 _raw_origins = os.environ.get('ALLOWED_ORIGINS', 'http://localhost:5000,http://127.0.0.1:5000')
@@ -117,6 +119,7 @@ _UNAPPROVED_EXEMPT_PATHS = {
     '/api/logout',
     '/api/forgot-password',
     '/api/reset-password',
+    '/api/resend-verification',
     '/api/register-society',
     '/api/societies',
 }
@@ -135,6 +138,12 @@ def enforce_approved_account():
         if not society or society.name != current_user.society_name:
             logout_user()
             return jsonify({'success': False, 'message': 'Society membership needs review'}), 403
+    if current_user.is_authenticated and not account_email_ready(current_user):
+        logout_user()
+        if request.path.startswith('/api/'):
+            return jsonify({'success': False, 'message': 'Verify your email before signing in', 'verification_required': True}), 403
+        if request.path.startswith('/dashboard/'):
+            return redirect('/?verify=1')
     if current_user.is_authenticated and not current_user.is_approved:
         if request.path.startswith('/api/') and request.path not in _UNAPPROVED_EXEMPT_PATHS:
             return jsonify({'success': False, 'message': 'Account pending admin approval'}), 403
@@ -377,29 +386,122 @@ def business_serves_society(business, society_name):
         ).first())
 
 
+def valid_account_email(email):
+    return isinstance(email, str) and len(email) <= 120 and bool(re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email))
+
+
+def public_account_url(path):
+    base = os.environ.get('URVOIC_PUBLIC_BASE_URL', 'https://urvoic-2-0.onrender.com').strip().rstrip('/')
+    url = urlsplit(base)
+    if (url.scheme != 'https' or not url.hostname or url.username or url.password
+            or url.path or url.query or url.fragment):
+        raise ValueError('URVOIC_PUBLIC_BASE_URL must be an HTTPS origin')
+    return base + path
+
+
+def auth_mail_settings():
+    api_key = os.environ.get('RESEND_API_KEY', '').strip()
+    sender = os.environ.get('URVOIC_EMAIL_FROM', '').strip()
+    if api_key and sender:
+        return 'resend', (api_key, sender)
+    host, user, password = (os.environ.get(key) for key in ('SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD'))
+    if not all((host, user, password)):
+        return None
+    try:
+        port = int(os.environ.get('SMTP_PORT', '587'))
+    except ValueError:
+        return None
+    if IS_RENDER and port in (25, 465, 587) and os.environ.get('URVOIC_ALLOW_STANDARD_SMTP', '').lower() != 'true':
+        return None
+    return 'smtp', (host, port, user, password, sender or os.environ.get('SMTP_FROM') or user)
+
+
+def send_account_email(to_email, subject, body):
+    settings = auth_mail_settings()
+    if not settings:
+        return 'not_configured'
+    provider, options = settings
+    try:
+        if provider == 'resend':
+            api_key, sender = options
+            response = requests.post('https://api.resend.com/emails',
+                headers={'Authorization': f'Bearer {api_key}'},
+                json={'from': sender, 'to': [to_email], 'subject': subject, 'text': body}, timeout=8)
+            response.raise_for_status()
+            if not response.json().get('id'):
+                raise ValueError('No provider receipt')
+        else:
+            host, port, user, password, sender = options
+            message = EmailMessage()
+            message['Subject'] = subject
+            message['From'] = sender
+            message['To'] = to_email
+            message.set_content(body)
+            context = ssl.create_default_context()
+            connection = smtplib.SMTP_SSL(host, port, timeout=8, context=context) if port == 465 else smtplib.SMTP(host, port, timeout=8)
+            with connection as server:
+                if port != 465:
+                    server.starttls(context=context)
+                server.login(user, password)
+                refused = server.send_message(message)
+                if isinstance(refused, dict) and refused:
+                    raise ValueError('Recipient not accepted')
+    except (requests.RequestException, OSError, ValueError, AttributeError):
+        app.logger.warning('Urvoic account email provider did not accept the message')
+        return 'failed'
+    return 'sent'
+
+
 def send_password_reset_email(to_email, token):
-    smtp_host = os.environ.get('SMTP_HOST')
-    smtp_user = os.environ.get('SMTP_USER')
-    smtp_password = os.environ.get('SMTP_PASSWORD')
-    smtp_port = int(os.environ.get('SMTP_PORT', 587))
-    smtp_from = os.environ.get('SMTP_FROM') or smtp_user
+    link = public_account_url('/?reset=1#recovery=' + quote(token, safe=''))
+    return send_account_email(to_email, 'Reset your Urvoic password',
+        f'Open this link within one hour to reset your Urvoic password:\n\n{link}\n\n'
+        f'You can also paste this reset code on Urvoic: {token}\n\n'
+        'If you did not ask to reset your password, ignore this message.') == 'sent'
 
-    if not (smtp_host and smtp_user and smtp_password):
-        print('Password reset email unavailable: SMTP is not configured.')
-        return False
 
-    msg = EmailMessage()
-    msg['Subject'] = 'Urvoic Password Reset Token'
-    msg['From'] = smtp_from
-    msg['To'] = to_email
-    msg.set_content(
-        f"Use this token within 1 hour to reset your Urvoic password:\n\n{token}\n"
-    )
-    with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
-        server.starttls()
-        server.login(smtp_user, smtp_password)
-        server.send_message(msg)
-    return True
+def signup_email_verification_enabled():
+    return os.environ.get('SIGNUP_EMAIL_VERIFICATION_ENABLED', '').lower() == 'true'
+
+
+def account_email_ready(user):
+    return not user.email_verification_required or user.email_verified_at is not None
+
+
+def eligible_verified_email():
+    return db.or_(User.email_verification_required.is_(False), User.email_verified_at.is_not(None))
+
+
+def verification_serializer():
+    return URLSafeTimedSerializer(app.secret_key, salt='urvoic-signup-email-v1')
+
+
+def email_verification_binding(user):
+    # Do not put the address or password hash directly into the public token.
+    return hashlib.sha256(f'{user.email.lower()}\0{user.password_hash}'.encode()).hexdigest()
+
+
+def send_signup_verification(user):
+    token = verification_serializer().dumps({'uid': user.id, 'bind': email_verification_binding(user)})
+    try:
+        link = public_account_url('/verify-email#verification=' + quote(token, safe=''))
+    except ValueError:
+        app.logger.warning('Urvoic verification email origin is misconfigured')
+        return 'not_configured'
+    return send_account_email(user.email, 'Verify your Urvoic email',
+        f'Open this link within 24 hours and confirm your email address:\n\n{link}\n\n'
+        'If your account requires Admin approval, that is separate from email verification. '
+        'If you did not sign up for Urvoic, ignore this message.')
+
+
+def signup_verification_message(user, needs_approval):
+    status = send_signup_verification(user)
+    if status == 'sent':
+        message = 'Check your inbox for the Urvoic verification link.'
+    else:
+        message = 'Your account was saved, but the verification email could not be sent. Try resending it shortly.'
+    return jsonify({'success': True, 'requires_approval': needs_approval, 'verification_required': True,
+                    'verification_email_status': status, 'message': message})
 
 
 def prepare_photo(value, max_size=(1280, 1280)):
@@ -474,6 +576,10 @@ class User(UserMixin, db.Model):
     role = db.Column(db.String(20))
     is_main_admin = db.Column(db.Boolean, default=False)
     is_approved = db.Column(db.Boolean, default=False)
+    email_verification_required = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    email_verified_at = db.Column(db.DateTime)
+    email_verification_sent_at = db.Column(db.DateTime)
+    auth_session_nonce = db.Column(db.String(50))
     society_name = db.Column(db.String(200))
     society_id = db.Column(db.Integer, db.ForeignKey('society.id', use_alter=True, name='fk_user_society'))
     flat_number = db.Column(db.String(50))
@@ -487,6 +593,9 @@ class User(UserMixin, db.Model):
         db.Index('uq_user_single_super_admin', text('(1)'), unique=True,
                  postgresql_where=(role == 'super_admin'), sqlite_where=(role == 'super_admin')),
     )
+
+    def get_id(self):
+        return f'{self.id}:{self.auth_session_nonce}' if self.auth_session_nonce else str(self.id)
 
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
@@ -749,7 +858,13 @@ class PaymentCheckout(db.Model):
 
 @login_manager.user_loader
 def load_user(user_id):
-    return User.query.get(int(user_id))
+    uid, _, nonce = str(user_id).partition(':')
+    if not uid.isdecimal() or len(uid) > 10:
+        return None
+    user = db.session.get(User, int(uid))
+    if not user or not secrets.compare_digest(user.auth_session_nonce or '', nonce):
+        return None
+    return user
 
 
 class PasswordResetToken(db.Model):
@@ -872,7 +987,7 @@ app.register_blueprint(google_auth)
 
 
 def dashboard_path(user):
-    if not user.is_approved:
+    if not user.is_approved or not account_email_ready(user):
         return None
     if user.role == 'super_admin':
         return url_for('super_admin_dashboard')
@@ -886,21 +1001,29 @@ def dashboard_path(user):
 @app.route('/')
 def index():
     resume_url = dashboard_path(current_user) if current_user.is_authenticated else None
-    return render_template('index.html', resume_url=resume_url)
+    return render_template('index.html', resume_url=resume_url,
+                           email_verification_enabled=signup_email_verification_enabled(),
+                           password_recovery_enabled=os.environ.get('PASSWORD_RECOVERY_UI_ENABLED', '').lower() == 'true')
 
 
 @app.route('/api/signup', methods=['POST'])
 def signup():
-    data = request.get_json() or {}
-    email = (data.get('email') or '').strip().lower()
+    data = request.get_json(silent=True) or {}
+    if not all(isinstance(data.get(field, ''), str) for field in ('email', 'full_name', 'phone', 'user_type', 'role', 'flat_number')):
+        return jsonify({'success': False, 'message': 'Invalid signup fields'}), 400
+    email = data.get('email', '').strip().lower()
     password = data.get('password') or ''
     full_name = (data.get('full_name') or '').strip()
     phone = (data.get('phone') or '').strip()
     requested_user_type = (data.get('user_type') or '').strip()
     requested_role = (data.get('role') or 'resident').strip()
 
-    if '@' not in email or not isinstance(password, str) or len(password) < 8 or not full_name or requested_user_type not in ('resident', 'guard', 'business'):
+    if not valid_account_email(email) or not isinstance(password, str) or not 8 <= len(password) <= 128 or not 1 <= len(full_name) <= 100 or len(phone) > 20 or requested_user_type not in ('resident', 'guard', 'business'):
         return jsonify({'success': False, 'message': 'Invalid or missing signup fields'}), 400
+
+    verify = signup_email_verification_enabled()
+    if verify and not auth_mail_settings():
+        return jsonify({'success': False, 'message': 'Signup verification email is temporarily unavailable. Try again later.'}), 503
 
     if User.query.filter(func.lower(User.email) == email).first():
         return jsonify({'success': False, 'message': 'Email already registered'}), 400
@@ -923,6 +1046,12 @@ def signup():
     society = find_society(data.get('society_name'))
     if user_type != 'business' and (not society or (role == 'resident' and not clean_flat)):
         return jsonify({'success': False, 'message': 'Select a registered society and provide your flat if applicable'}), 400
+    if society and user_type != 'business':
+        owner = db.session.get(User, society.admin_id) if society.admin_id else None
+        if owner and not account_email_ready(owner):
+            return jsonify({'success': False, 'message': 'This society is not ready to accept signups yet'}), 409
+    if clean_flat and len(clean_flat) > 50:
+        return jsonify({'success': False, 'message': 'Flat number is too long'}), 400
     clean_society = society.name if user_type != 'business' else None
 
     user = User(email=email,
@@ -938,7 +1067,8 @@ def signup():
                 business_category=data.get('business_category'),
                 business_description=data.get('business_description'),
                 business_address=data.get('business_address'),
-                is_approved=is_approved)
+                is_approved=is_approved, email_verification_required=verify,
+                email_verification_sent_at=datetime.utcnow() if verify else None)
     user.set_password(password)
 
     db.session.add(user)
@@ -961,6 +1091,9 @@ def signup():
             society_name=clean_society or ''
         )
         db.session.add(approval_request)
+        if verify:
+            db.session.commit()
+            return signup_verification_message(user, needs_approval=True)
         admin_ids = queue_society_application_notifications(approval_request, society.id)
         db.session.commit()
         for admin_id in admin_ids:
@@ -969,6 +1102,8 @@ def signup():
                         'message': 'Request submitted. Your society admin will review it. You can sign in again after approval.'})
 
     db.session.commit()
+    if verify:
+        return signup_verification_message(user, needs_approval=False)
     session.permanent = True
     login_user(user, remember=True)
     return jsonify({'success': True, 'message': 'Business registered. Your society placement is pending review.', 'user': {'id': user.id, 'name': user.full_name, 'user_type': user.user_type, 'role': user.role}})
@@ -993,6 +1128,10 @@ def login():
             'success': False,
             'message': 'Invalid credentials'
         }), 401
+
+    if not account_email_ready(user):
+        return jsonify({'success': False, 'verification_required': True,
+                        'message': 'Verify your email before signing in. You can request a new link below.'}), 403
 
     if not user.is_approved:
         return jsonify({
@@ -1054,71 +1193,122 @@ def submit_contact():
     return jsonify({'success': True, 'message': 'Message sent'})
 
 
+@app.route('/verify-email', methods=['GET', 'POST'])
+def verify_signup_email():
+    def page(state, token=None, needs_approval=False, status_code=200):
+        response = app.make_response((render_template('verify_email.html', token=token, state=state,
+                                                     approval_required=needs_approval), status_code))
+        response.headers['Referrer-Policy'] = 'no-referrer'
+        return response
+
+    if request.method == 'GET':
+        return page('confirm', token=request.args.get('token'))
+    token = request.form.get('token', '')
+    if not token or len(token) > 1024:
+        return page('invalid', status_code=400)
+    try:
+        payload = verification_serializer().loads(token, max_age=86400)
+        uid, binding = payload['uid'], payload['bind']
+        if type(uid) is not int or not isinstance(binding, str):
+            raise ValueError
+    except (BadData, ValueError, TypeError, KeyError):
+        return page('invalid', status_code=400)
+    user = db.session.get(User, uid, with_for_update=True)
+    if not user or not user.email_verification_required or not secrets.compare_digest(email_verification_binding(user), binding):
+        return page('invalid', status_code=400)
+    if user.email_verified_at:
+        return page('already', needs_approval=not user.is_approved)
+    user.email_verified_at = datetime.utcnow()
+    admin_ids = []
+    if not user.is_approved and user.role in ('resident', 'guard') and user.society_id:
+        approval = ApprovalRequest.query.filter_by(requester_id=user.id, society_name=user.society_name,
+                                                  status='pending', user_type=user.role).first()
+        if approval:
+            admin_ids = queue_society_application_notifications(approval, user.society_id)
+    db.session.commit()
+    for admin_id in admin_ids:
+        emit_notification(admin_id, {'type': 'society_application'})
+    return page('verified', needs_approval=not user.is_approved)
+
+
+@app.route('/api/resend-verification', methods=['POST'])
+def resend_verification():
+    data = request.get_json(silent=True) or {}
+    submitted = data.get('email')
+    email = submitted.strip().lower() if isinstance(submitted, str) else ''
+    if not valid_account_email(email):
+        return jsonify({'success': False, 'message': 'Enter a valid email address'}), 400
+    if not auth_mail_settings():
+        return jsonify({'success': False, 'message': 'Verification email is temporarily unavailable. Try again later.'}), 503
+    user = User.query.filter(func.lower(User.email) == email).with_for_update().first()
+    now = datetime.utcnow()
+    if user and not account_email_ready(user) and (not user.email_verification_sent_at
+            or user.email_verification_sent_at <= now - timedelta(minutes=1)):
+        user.email_verification_sent_at = now
+        db.session.commit()
+        send_signup_verification(user)
+    return jsonify({'success': True, 'message': 'If this account needs verification, a new link will be sent shortly.'})
+
+
 @app.route('/api/forgot-password', methods=['POST'])
 def forgot_password():
-    data = request.get_json() or {}
-    email = (data.get('email') or '').strip().lower()
-    
-    user = User.query.filter(func.lower(User.email) == email).first() if email else None
+    data = request.get_json(silent=True) or {}
+    submitted = data.get('email')
+    email = submitted.strip().lower() if isinstance(submitted, str) else ''
+    if not valid_account_email(email):
+        return jsonify({'success': False, 'message': 'Enter a valid email address'}), 400
+    if not auth_mail_settings():
+        return jsonify({'success': False, 'message': 'Password reset email is temporarily unavailable. Try again later.'}), 503
+    reply = {'success': True, 'message': 'If an account exists with this email, a reset link and code will be emailed.'}
+    user = User.query.filter(func.lower(User.email) == email).with_for_update().first()
     if not user or user.role == 'super_admin':
-        return jsonify({
-            'success': True,
-            'message': 'If an account exists with this email, a reset code will be emailed.'
-        })
-    
+        return jsonify(reply)
+    user_id = user.id
+    last = PasswordResetToken.query.filter_by(user_id=user_id).order_by(PasswordResetToken.created_at.desc()).first()
+    now = datetime.utcnow()
+    if last and last.created_at > now - timedelta(minutes=1):
+        return jsonify(reply)
+
     token = secrets.token_urlsafe(32)
-    reset_token = PasswordResetToken(user_id=user.id, token=hashlib.sha256(token.encode()).hexdigest())
+    reset = PasswordResetToken(user_id=user_id, token=hashlib.sha256(token.encode()).hexdigest())
+    db.session.add(reset)
+    db.session.flush()
+    reset_id = reset.id
+    db.session.commit()
     try:
-        if send_password_reset_email(user.email, token):
-            PasswordResetToken.query.filter_by(user_id=user.id, used=False).update({'used': True})
-            db.session.add(reset_token)
-            db.session.commit()
+        accepted = send_password_reset_email(email, token)
     except (OSError, ValueError):
-        app.logger.warning('Password reset email could not be sent')
-    
-    return jsonify({
-        'success': True,
-        'message': 'If an account exists with this email, a reset code will be emailed.'
-    })
+        app.logger.warning('Urvoic password reset email could not be submitted')
+        accepted = False
+    if accepted:
+        PasswordResetToken.query.filter(PasswordResetToken.user_id == user_id, PasswordResetToken.id < reset_id,
+                                        PasswordResetToken.used.is_(False)).update({'used': True})
+    else:
+        PasswordResetToken.query.filter_by(id=reset_id).update({'used': True})
+    db.session.commit()
+    return jsonify(reply)
 
 
 @app.route('/api/reset-password', methods=['POST'])
 def reset_password():
-    data = request.get_json()
-    token = data.get('token')
-    new_password = data.get('new_password')
-    
-    if not isinstance(token, str) or not token or not isinstance(new_password, str) or len(new_password) < 8:
-        return jsonify({
-            'success': False,
-            'message': 'Token and new password are required'
-        }), 400
-    
-    reset_token = PasswordResetToken.query.filter_by(token=hashlib.sha256(token.encode()).hexdigest(), used=False).with_for_update().first()
-    if not reset_token:
-        return jsonify({
-            'success': False,
-            'message': 'Invalid or expired reset token'
-        }), 400
-    
-    if (datetime.utcnow() - reset_token.created_at).total_seconds() > 3600:
-        return jsonify({
-            'success': False,
-            'message': 'Reset token has expired'
-        }), 400
-    
-    user = User.query.get(reset_token.user_id)
-    if not user or user.role == 'super_admin':
-        return jsonify({'success': False, 'message': 'Invalid or expired reset token'}), 400
-    
-    user.set_password(new_password)
+    data = request.get_json(silent=True) or {}
+    token, password = data.get('token'), data.get('new_password')
+    if not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}', token) or not isinstance(password, str) or not 8 <= len(password) <= 128:
+        return jsonify({'success': False, 'message': 'Enter a valid reset code and a password of 8 to 128 characters'}), 400
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    user_id = db.session.query(PasswordResetToken.user_id).filter_by(token=digest, used=False).scalar()
+    user = db.session.get(User, user_id, with_for_update=True) if user_id is not None else None
+    record = PasswordResetToken.query.filter_by(token=digest, used=False).with_for_update().first()
+    if not user or user.role == 'super_admin' or not record or record.created_at <= datetime.utcnow() - timedelta(hours=1):
+        return jsonify({'success': False, 'message': 'This reset link has expired or has already been used'}), 400
+
+    user.set_password(password)
+    user.auth_session_nonce = secrets.token_urlsafe(18)
     PasswordResetToken.query.filter_by(user_id=user.id, used=False).update({'used': True})
     db.session.commit()
-    
-    return jsonify({
-        'success': True,
-        'message': 'Password reset successfully. You can now log in with your new password.'
-    })
+    if current_user.is_authenticated and current_user.id == user.id:
+        logout_user()
+    return jsonify({'success': True, 'message': 'Password reset successfully. Sign in with your new password.'})
 
 
 @app.route('/api/register-society', methods=['POST'])
@@ -1146,8 +1336,11 @@ def register_society():
             return jsonify({'success': False, 'message': f'Enter a valid number of {label}.', 'field': key}), 400
         data[key] = value
     email = data['admin_email'].lower()
-    if '@' not in email or len(data['password']) < 8:
+    if not valid_account_email(email) or not 8 <= len(data['password']) <= 128:
         return jsonify({'success': False, 'message': 'Use a valid email and a password of at least 8 characters'}), 400
+    verify = signup_email_verification_enabled()
+    if verify and not auth_mail_settings():
+        return jsonify({'success': False, 'message': 'Signup verification email is temporarily unavailable. Try again later.'}), 503
     if find_society(data['society_name']):
         return jsonify({'success': False, 'message': 'Society is already registered'}), 409
     if User.query.filter(func.lower(User.email) == email).first():
@@ -1163,6 +1356,8 @@ def register_society():
                  role='admin',
                  is_main_admin=True,
                  is_approved=True,
+                 email_verification_required=verify,
+                 email_verification_sent_at=datetime.utcnow() if verify else None,
                  society_name=data['society_name'],
                  flat_number=data['admin_flat_number'].upper())
     admin.set_password(data['password'])
@@ -1190,6 +1385,8 @@ def register_society():
         db.session.rollback()
         return jsonify({'success': False, 'message': 'Society is already registered'}), 409
 
+    if verify:
+        return signup_verification_message(admin, needs_approval=False)
     session.permanent = True
     login_user(admin, remember=True)
 
@@ -2117,7 +2314,7 @@ def queue_society_application_notifications(approval, society_id):
     db.session.flush()
     admins = User.query.filter_by(role='admin', is_approved=True,
                                   society_name=approval.society_name).filter(
-        (User.society_id == society_id) | User.society_id.is_(None)
+        db.or_(User.society_id == society_id, User.society_id.is_(None)), eligible_verified_email()
     ).all()
     role = 'security guard' if approval.user_type == 'guard' else 'resident'
     for admin in admins:
@@ -2131,28 +2328,10 @@ def queue_society_application_notifications(approval, society_id):
 
 
 def send_society_approval_email(recipient, society_name):
-    """Report SMTP submission separately; approval has already committed."""
     if os.environ.get('APPROVAL_EMAIL_ENABLED', '').lower() != 'true':
         return 'disabled'
-    host, username, password = (os.environ.get(key) for key in ('SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD'))
-    if not all((host, username, password)):
-        return 'not_configured'
-    try:
-        message = EmailMessage()
-        message['Subject'] = 'Your Urvoic account was approved'
-        message['From'] = os.environ.get('SMTP_FROM') or username
-        message['To'] = recipient
-        message.set_content(
-            f'Your request to join {society_name} was approved. Open Urvoic and sign in with the same method you used to apply.'
-        )
-        with smtplib.SMTP(host, int(os.environ.get('SMTP_PORT', 587)), timeout=5) as server:
-            server.starttls()
-            server.login(username, password)
-            server.send_message(message)
-        return 'sent'
-    except (OSError, ValueError):
-        app.logger.warning('Urvoic approval email could not be submitted to SMTP')
-        return 'failed'
+    return send_account_email(recipient, 'Your Urvoic account was approved',
+        f'Your request to join {society_name} was approved. Open Urvoic and sign in to your account.')
 
 
 def create_notification(user_id, title, message, notification_type, society_name=None, related_id=None):
@@ -3362,13 +3541,13 @@ def super_admin_overview():
     accounts = User.query.filter(User.role != 'super_admin').order_by(User.id.desc()).limit(200).all()
     society_admins = User.query.filter_by(role='admin').filter(User.society_name.is_not(None)).order_by(
         User.society_name, User.full_name).all()
-    pending = ApprovalRequest.query.filter_by(user_type='business', status='pending').order_by(
-        ApprovalRequest.created_at.desc()
-    ).all()
+    pending = ApprovalRequest.query.join(User, User.id == ApprovalRequest.requester_id).filter(
+        ApprovalRequest.user_type == 'business', ApprovalRequest.status == 'pending', eligible_verified_email()
+    ).order_by(ApprovalRequest.created_at.desc()).all()
     memberships = BusinessSociety.query.join(User, User.id == BusinessSociety.business_id).add_entity(User).order_by(
         BusinessSociety.society_name, User.business_name
     ).all()
-    eligible = User.query.filter_by(role='business', user_type='business', is_approved=True).order_by(
+    eligible = User.query.filter_by(role='business', user_type='business', is_approved=True).filter(eligible_verified_email()).order_by(
         User.business_name, User.full_name, User.id
     ).all()
     active_ids = {provider.id for provider in eligible}
@@ -3424,6 +3603,8 @@ def super_admin_review_business(request_id):
         return jsonify({'success': False, 'message': 'Pending business request not found'}), 404
     account = db.session.get(User, approval.requester_id, with_for_update=True)
     if action == 'approve':
+        if account and not account_email_ready(account):
+            return jsonify({'success': False, 'message': 'Provider must verify their email first'}), 409
         ids = data.get('society_ids')
         if not isinstance(ids, list) or not ids or any(type(item) is not int for item in ids):
             return jsonify({'success': False, 'message': 'Select at least one society'}), 400
@@ -3454,6 +3635,8 @@ def super_admin_assign_business():
         return jsonify({'success': False, 'message': 'Business provider not found'}), 404
     if not account.is_approved:
         return jsonify({'success': False, 'message': 'Enable this provider in Account access before assigning it'}), 409
+    if not account_email_ready(account):
+        return jsonify({'success': False, 'message': 'Provider must verify their email before placement'}), 409
     society = db.session.get(Society, society_id)
     if not society:
         return jsonify({'success': False, 'message': 'Society not found'}), 404
@@ -3496,6 +3679,8 @@ def super_admin_account(user_id):
         return jsonify({'success': False, 'message': 'Choose an account status'}), 400
     if not account or account.role == 'super_admin':
         return jsonify({'success': False, 'message': 'Account not found'}), 404
+    if active and not account_email_ready(account):
+        return jsonify({'success': False, 'message': 'Account must verify its email before activation'}), 409
     account.is_approved = active
     if active and account.role in ('resident', 'guard'):
         ApprovalRequest.query.filter_by(requester_id=account.id, status='pending').update({'status': 'approved'})
@@ -3553,7 +3738,9 @@ def business_dashboard():
 @app.route('/api/societies', methods=['GET'])
 def search_societies():
     search_term = request.args.get('search', '').lower()
-    societies = Society.query.filter(Society.name.ilike(f'%{search_term}%')).order_by(Society.name).limit(50).all()
+    societies = Society.query.outerjoin(User, User.id == Society.admin_id).filter(
+        Society.name.ilike(f'%{search_term}%'), db.or_(User.id.is_(None), eligible_verified_email())
+    ).order_by(Society.name).limit(50).all()
     
     return jsonify({
         'success': True,
@@ -3575,6 +3762,8 @@ def review_account(user_id, action, role=None):
     requests = ApprovalRequest.query.filter_by(requester_id=user.id,
         society_name=current_user.society_name, status='pending')
     if action == 'approve':
+        if not account_email_ready(user):
+            return jsonify({'success': False, 'message': 'Applicant must verify their email first'}), 409
         user.is_approved = True
         requests.update({'status': 'approved', 'handled_by_id': current_user.id,
                          'handled_by_name': current_user.full_name, 'handled_at': datetime.utcnow()})
@@ -3618,7 +3807,7 @@ def get_pending_residents():
         User.user_type == 'resident',
         User.society_name == current_user.society_name,
         User.is_approved == False,
-        User.role != 'guard'
+        User.role != 'guard', eligible_verified_email()
     ).all()
     
     return jsonify({
@@ -3684,7 +3873,7 @@ def get_pending_guards():
     pending = User.query.filter(
         User.role == 'guard',
         User.society_name == current_user.society_name,
-        User.is_approved == False
+        User.is_approved.is_(False), eligible_verified_email()
     ).all()
     
     return jsonify({
@@ -3741,10 +3930,10 @@ def get_approval_requests():
     if current_user.role != 'admin':
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
     
-    requests = ApprovalRequest.query.filter_by(
-        society_name=current_user.society_name,
-        status='pending'
-    ).filter(ApprovalRequest.user_type != 'business').all()
+    requests = ApprovalRequest.query.join(User, User.id == ApprovalRequest.requester_id).filter(
+        ApprovalRequest.society_name == current_user.society_name,
+        ApprovalRequest.status == 'pending', ApprovalRequest.user_type != 'business', eligible_verified_email()
+    ).all()
     
     return jsonify({
         'success': True,

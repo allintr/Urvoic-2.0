@@ -90,6 +90,9 @@ function showToast(message, type) {
 
 function closeAllPanels() {
   appSidebar?.classList.remove('active');
+  if (appSidebar) appSidebar.inert = true;
+  document.getElementById('menuBtn')?.setAttribute('aria-expanded', 'false');
+  document.getElementById('menuBtn')?.setAttribute('aria-label', 'Open menu');
   sidebarOverlay?.classList.remove('active');
   notificationPanel?.classList.remove('active');
   notificationOverlay?.classList.remove('active');
@@ -221,6 +224,8 @@ async function handleLogin(event) {
       } else {
         redirectToDashboard(data.user);
       }
+    } else if (data.verification_required && document.getElementById('verifyEmailDialog')) {
+      openVerificationDialog(data.email || email, 'signin');
     } else {
       showToast(data.message || 'Login failed', 'error');
     }
@@ -266,7 +271,11 @@ async function handleResidentSignup(event) {
     
     const data = await response.json();
     
-    if (data.success) {
+    if (data.success && data.verification_required) {
+      form.reset();
+      form.querySelector('.role-btn').click();
+      openVerificationDialog(email, data.verification_email_status, true);
+    } else if (data.success) {
       if (data.requires_approval || !data.user || data.user.is_approved === false) {
         form.reset();
         form.querySelector('.role-btn').click();
@@ -415,7 +424,10 @@ async function handleBusinessSignup(event) {
     
     const data = await response.json();
     
-    if (data.success) {
+    if (data.success && data.verification_required) {
+      form.reset();
+      openVerificationDialog(email, data.verification_email_status);
+    } else if (data.success) {
       showToast(data.message, 'success');
       setTimeout(() => { redirectToDashboard(data.user); }, 1000);
     } else {
@@ -453,7 +465,10 @@ async function handleSocietyRegister(event) {
 
     const data = await response.json();
     
-    if (data.success) {
+    if (data.success && data.verification_required) {
+      form.reset();
+      openVerificationDialog(fields.admin_email, data.verification_email_status);
+    } else if (data.success) {
       showToast('Society registered successfully! Redirecting...', 'success');
       setTimeout(() => { redirectToDashboard(data.user); }, 1000);
     } else {
@@ -494,7 +509,17 @@ async function handleContactFormSubmit(event) {
 function toggleSidebar() {
   const isOpen = appSidebar.classList.contains('active');
   closeAllPanels();
-  if (!isOpen) { appSidebar.classList.add('active'); sidebarOverlay.classList.add('active'); }
+  const menuButton = document.getElementById('menuBtn');
+  if (!isOpen) {
+    appSidebar.inert = false;
+    appSidebar.classList.add('active');
+    sidebarOverlay.classList.add('active');
+    menuButton.setAttribute('aria-expanded', 'true');
+    menuButton.setAttribute('aria-label', 'Close menu');
+    appSidebar.querySelector('.public-sidebar-close').focus();
+  } else {
+    menuButton.focus();
+  }
 }
 function toggleNotifications() {
   const isOpen = notificationPanel.classList.contains('active');
@@ -599,100 +624,135 @@ function visitDemo(type) {
   }
 }
 
-// --- Forgot Password ---
-function showForgotPasswordModal() {
-  const modal = document.createElement('div');
-  modal.className = 'forgot-password-modal';
-  modal.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;z-index:9999;';
-  modal.innerHTML = `
-    <div style="background:white;border-radius:12px;padding:30px;max-width:400px;width:90%;box-shadow:0 10px 40px rgba(0,0,0,0.2);">
-      <h2 style="margin:0 0 10px 0;color:var(--dark);">Reset Password</h2>
-      <p style="margin:0 0 20px 0;color:var(--muted);font-size:14px;">Enter your email address and we'll send you instructions to reset your password.</p>
-      <div id="forgotStep1">
-        <input type="email" id="forgotEmail" class="form-input" placeholder="Enter your email" style="width:100%;margin-bottom:15px;">
-        <button onclick="requestPasswordReset()" style="width:100%;padding:12px;background:var(--brand);color:white;border:none;border-radius:8px;cursor:pointer;font-weight:600;">Send Reset Link</button>
-      </div>
-      <div id="forgotStep2" style="display:none;">
-        <input type="text" id="resetToken" class="form-input" placeholder="Enter reset token" style="width:100%;margin-bottom:10px;">
-        <input type="password" id="newPassword" class="form-input" placeholder="New password" style="width:100%;margin-bottom:10px;">
-        <input type="password" id="confirmNewPassword" class="form-input" placeholder="Confirm new password" style="width:100%;margin-bottom:15px;">
-        <button onclick="resetPassword()" style="width:100%;padding:12px;background:var(--brand);color:white;border:none;border-radius:8px;cursor:pointer;font-weight:600;">Reset Password</button>
-      </div>
-      <button onclick="closeForgotPasswordModal()" style="width:100%;padding:12px;background:#eee;color:#333;border:none;border-radius:8px;cursor:pointer;font-weight:600;margin-top:10px;">Cancel</button>
-    </div>
-  `;
-  document.body.appendChild(modal);
+// --- Email Verification and Password Recovery ---
+function setAuthFeedback(form, message = '', isError = false) {
+  const feedback = form.querySelector('.auth-feedback');
+  feedback.textContent = message;
+  feedback.dataset.error = String(isError);
 }
 
-function closeForgotPasswordModal() {
-  const modal = document.querySelector('.forgot-password-modal');
-  if (modal) modal.remove();
-}
-
-async function requestPasswordReset() {
-  const email = document.getElementById('forgotEmail').value;
-  if (!email) {
-    showToast('Please enter your email address', 'error');
-    return;
+async function postAuthForm(path, payload) {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Something went wrong. Please try again.');
   }
-  
-  try {
-    const response = await fetch('/api/forgot-password', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email })
+  return data;
+}
+
+function accountEmail(value) {
+  return typeof value === 'string' && value.includes('@') ? value.trim() : '';
+}
+
+function openVerificationDialog(email = '', outcome = '', approvalRequired = false) {
+  const dialog = document.getElementById('verifyEmailDialog');
+  if (!dialog) return;
+  const form = document.getElementById('resendVerificationForm');
+  const instructions = {
+    sent: 'We sent a verification link. Open it to verify your email; check spam or junk if you don’t see it.',
+    failed: 'Your account was created, but we couldn’t send the verification email. Try resending it below.',
+    not_configured: 'Your account was created, but verification email is temporarily unavailable. Try resending later.',
+    signin: 'Verify your email address before signing in. Use the link in your inbox or request a new one below.'
+  };
+  dialog.querySelector('#verifyEmailTitle').textContent = outcome === 'sent' ? 'Check your inbox' : 'Verify your email';
+  dialog.querySelector('#verifyEmailInstructions').textContent =
+    (instructions[outcome] || 'Enter the email you used to sign up. If verification is pending, we’ll send a new link.') +
+    (approvalRequired ? ' Your society admin also needs to approve your request before you can sign in.' : '');
+  form.elements.email.value = accountEmail(email);
+  setAuthFeedback(form);
+  if (!dialog.open) dialog.showModal();
+  form.elements.email.focus();
+}
+
+function showForgotPasswordModal(email = '', token = '') {
+  const dialog = document.getElementById('forgotPasswordDialog');
+  if (!dialog) return;
+  const form = document.getElementById('requestResetForm');
+  form.elements.email.value = accountEmail(email);
+  setAuthFeedback(form);
+  if (!dialog.open) dialog.showModal();
+  if (token) {
+    showResetCodeForm(token);
+  } else {
+    document.getElementById('confirmResetForm').reset();
+    document.getElementById('confirmResetForm').hidden = true;
+    form.hidden = false;
+    form.elements.email.focus();
+  }
+}
+
+function showResetCodeForm(token = '', notice = '') {
+  const form = document.getElementById('confirmResetForm');
+  form.reset();
+  form.elements.token.value = token;
+  document.getElementById('resetCodeGroup').hidden = Boolean(token);
+  document.getElementById('resetInstructions').textContent = token
+    ? 'Choose a new password. Use at least 8 characters.'
+    : 'Enter the reset code from your email. Use at least 8 characters for your new password.';
+  setAuthFeedback(form, notice);
+  document.getElementById('requestResetForm').hidden = true;
+  form.hidden = false;
+  form.elements[token ? 'new_password' : 'token'].focus();
+}
+
+function initAuthDialogs() {
+  const verify = document.getElementById('verifyEmailDialog');
+  const recovery = document.getElementById('forgotPasswordDialog');
+  const requestReset = document.getElementById('requestResetForm');
+  const confirmReset = document.getElementById('confirmResetForm');
+
+  for (const dialog of [verify, recovery].filter(Boolean)) {
+    dialog.querySelector('[data-close-auth]').addEventListener('click', () => dialog.close());
+  }
+
+  function onSubmit(form, run) {
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const button = form.querySelector('[type="submit"]');
+      button.disabled = true;
+      setAuthFeedback(form);
+      try {
+        await run();
+      } catch (error) {
+        setAuthFeedback(form, error instanceof TypeError ? 'Connection error. Please try again.' : error.message, true);
+      } finally {
+        button.disabled = false;
+      }
     });
-    const data = await response.json();
-    
-    if (data.success) {
-      showToast(data.message, 'success');
-      document.getElementById('forgotStep1').style.display = 'none';
-      document.getElementById('forgotStep2').style.display = 'block';
-    } else {
-      showToast(data.message || 'Failed to send reset email', 'error');
-    }
-  } catch (error) {
-    showToast('An error occurred. Please try again.', 'error');
   }
-}
 
-async function resetPassword() {
-  const token = document.getElementById('resetToken').value;
-  const newPassword = document.getElementById('newPassword').value;
-  const confirmPassword = document.getElementById('confirmNewPassword').value;
-  
-  if (!token || !newPassword || !confirmPassword) {
-    showToast('Please fill in all fields', 'error');
-    return;
-  }
-  
-  if (newPassword !== confirmPassword) {
-    showToast('Passwords do not match', 'error');
-    return;
-  }
-  
-  if (newPassword.length < 6) {
-    showToast('Password must be at least 6 characters', 'error');
-    return;
-  }
-  
-  try {
-    const response = await fetch('/api/reset-password', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token, new_password: newPassword })
-    });
-    const data = await response.json();
-    
-    if (data.success) {
-      showToast(data.message, 'success');
-      closeForgotPasswordModal();
-    } else {
-      showToast(data.message || 'Failed to reset password', 'error');
+  const resend = document.getElementById('resendVerificationForm');
+  if (resend) onSubmit(resend, async () => {
+    const data = await postAuthForm('/api/resend-verification', { email: resend.elements.email.value.trim() });
+    setAuthFeedback(resend, data.message || 'If verification is pending, check your email for a new link.');
+  });
+
+  if (!recovery) return;
+  recovery.addEventListener('close', () => confirmReset.reset());
+  document.getElementById('useResetCode').addEventListener('click', () => showResetCodeForm());
+  document.getElementById('requestAnotherReset').addEventListener('click', () => showForgotPasswordModal(requestReset.elements.email.value));
+
+  onSubmit(requestReset, async () => {
+    const data = await postAuthForm('/api/forgot-password', { email: requestReset.elements.email.value.trim() });
+    if (recovery.open) showResetCodeForm('', data.message || 'If the account exists, check your inbox for reset instructions.');
+  });
+
+  onSubmit(confirmReset, async () => {
+    const fields = confirmReset.elements;
+    if (fields.new_password.value !== fields.confirm_password.value) {
+      throw new Error('The two passwords don’t match.');
     }
-  } catch (error) {
-    showToast('An error occurred. Please try again.', 'error');
-  }
+    const data = await postAuthForm('/api/reset-password', {
+      token: fields.token.value.trim(),
+      new_password: fields.new_password.value
+    });
+    recovery.close();
+    showToast(data.message || 'Password updated. You can now sign in.', 'success');
+  });
 }
 
 // --- Back Button Handling with History API ---
@@ -780,9 +840,9 @@ function showInfoViewInternal() {
 }
 
 const originalNavigateToLogin = navigateToLogin;
-navigateToLogin = function(mode, type) {
+navigateToLogin = function(mode, type, allowResume = true) {
     const resume = document.body.dataset.resumeDashboard;
-    if (mode === 'signin' && resume) {
+    if (mode === 'signin' && resume && allowResume) {
         window.location.assign(resume);
         return;
     }
@@ -952,11 +1012,24 @@ function setupSocietySearch() {
 // --- Initial Setup ---
 document.addEventListener('DOMContentLoaded', () => {
     sidebarOverlay.addEventListener('click', toggleSidebar);
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && appSidebar.classList.contains('active')) toggleSidebar();
+    });
+    initAuthDialogs();
     notificationOverlay.addEventListener('click', toggleNotifications);
     updateActiveForm();
     setupSocietySearch();
-    initHistoryNavigation();
     const params = new URLSearchParams(window.location.search);
+    const fragment = new URLSearchParams(window.location.hash.slice(1));
+    initHistoryNavigation();
+    const verifyAction = params.get('verify') === '1' && document.getElementById('verifyEmailDialog');
+    const resetAction = params.get('reset') === '1' && document.getElementById('forgotPasswordDialog');
+    const authAction = Boolean(verifyAction || resetAction);
+    if (params.get('signin') === '1' || authAction) {
+      navigateToLogin('signin', 'resident', !authAction);
+    }
+    if (verifyAction) openVerificationDialog();
+    if (resetAction) showForgotPasswordModal('', fragment.get('recovery') || '');
     if (params.get('pending_approval') === '1') {
       showToast('Your account is pending admin approval.', 'error');
     }

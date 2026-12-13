@@ -40,6 +40,9 @@ from app import (
     Payment,
     PaymentCheckout,
     PaymentProof,
+    PasswordResetToken,
+    GoogleIdentity,
+    ApprovalRequest,
     ActivityLog,
 )
 
@@ -397,10 +400,173 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
 
     def test_forgot_password_never_leaks_debug_token(self):
         client = app.test_client()
-        resp = client.post("/api/forgot-password", json={"email": "admin_a@test.com"})
-        self.assertEqual(resp.status_code, 200)
+        with patch('app.auth_mail_settings', return_value=None):
+            resp = client.post("/api/forgot-password", json={"email": "admin_a@test.com"})
+        self.assertEqual(resp.status_code, 503)
         data = resp.get_json()
         self.assertNotIn("debug_token", data)
+
+    def test_public_auth_controls_are_independently_opt_in(self):
+        client = app.test_client()
+        for verify, recovery in ((False, False), (True, False), (False, True), (True, True)):
+            with self.subTest(verify=verify, recovery=recovery), patch.dict(os.environ, {
+                'SIGNUP_EMAIL_VERIFICATION_ENABLED': str(verify).lower(),
+                'PASSWORD_RECOVERY_UI_ENABLED': str(recovery).lower(),
+            }):
+                page = client.get('/').get_data(as_text=True)
+                self.assertEqual('id="verifyEmailDialog"' in page, verify)
+                self.assertEqual('Resend verification email' in page, verify)
+                self.assertEqual('id="forgotPasswordDialog"' in page, recovery)
+                self.assertEqual('Forgot password?' in page, recovery)
+                self.assertNotIn('/google_login', page)
+
+    def test_signup_without_verification_still_requires_society_approval(self):
+        admin, applicant = app.test_client(), app.test_client()
+        credentials = {'email': 'approval-only@example.test', 'password': 'test-password-1'}
+        payload = {**credentials, 'full_name': 'Approval Only', 'phone': '9000000010', 'user_type': 'resident',
+                   'society_name': 'Alpha Society', 'flat_number': 'A-109'}
+        self.assertEqual(self.login_as(admin, 'admin_a@test.com').status_code, 200)
+        with patch.dict(os.environ, {'SIGNUP_EMAIL_VERIFICATION_ENABLED': 'false', 'APPROVAL_EMAIL_ENABLED': 'false'}):
+            with patch('app.send_account_email') as mail:
+                response = applicant.post('/api/signup', json=payload)
+                self.assertEqual(response.status_code, 200)
+                self.assertFalse(response.get_json().get('verification_required', False))
+                self.assertEqual(applicant.post('/api/login', json=credentials).status_code, 403)
+                requests = admin.get('/api/admin/approval-requests').get_json()['requests']
+                entry = next(entry for entry in requests if entry['requester_email'] == credentials['email'])
+                approved = admin.post('/api/admin/approve-join-request', json={'request_id': entry['id']})
+                self.assertEqual(approved.status_code, 200)
+                self.assertEqual(applicant.post('/api/login', json=credentials).status_code, 200)
+                mail.assert_not_called()
+
+    def test_signup_email_confirmation_is_separate_from_society_approval(self):
+        auth = dict(email='verify-resident@example.test', password='new-password-1')
+        admin, applicant = app.test_client(), app.test_client()
+        self.assertEqual(self.login_as(admin, 'admin_a@test.com').status_code, 200)
+        payload = {**auth, 'full_name': 'Email Verify QA', 'phone': '9000000010', 'user_type': 'resident',
+                   'society_name': 'Alpha Society', 'flat_number': 'A-109'}
+        config = {'SIGNUP_EMAIL_VERIFICATION_ENABLED': 'true', 'RESEND_API_KEY': 'test-only',
+                  'URVOIC_EMAIL_FROM': 'Urvoic <accounts@example.test>',
+                  'URVOIC_PUBLIC_BASE_URL': 'https://qa.example.test'}
+        with patch.dict(os.environ, config), patch('app.requests.post') as send:
+            send.return_value.json.return_value = {'id': 'verification-test'}
+            signup = applicant.post('/api/signup', json=payload)
+            self.assertEqual(signup.status_code, 200)
+            self.assertTrue(signup.get_json()['verification_required'])
+            self.assertEqual(signup.get_json()['verification_email_status'], 'sent')
+            self.assertEqual(send.call_args.args[0], 'https://api.resend.com/emails')
+            invite = send.call_args.kwargs['json']
+            self.assertEqual(invite['to'], [auth['email']])
+            token = invite['text'].split('https://qa.example.test/verify-email#verification=')[1].split()[0]
+            self.assertNotIn(token, signup.get_data(as_text=True))
+            self.assertEqual(applicant.post('/api/login', json=auth).get_json()['verification_required'], True)
+            self.assertEqual(admin.get('/api/admin/approval-requests').get_json()['requests'], [])
+            self.assertEqual(admin.get('/api/notifications').get_json()['notifications'], [])
+            with app.app_context():
+                uid = User.query.filter_by(email=auth['email']).one().id
+                first = ApprovalRequest.query.filter_by(requester_id=uid).one().id
+            self.assertEqual(admin.post('/api/admin/approve-join-request', json={'request_id': first}).status_code, 409)
+            self.assertEqual(applicant.get('/verify-email?token=' + token).status_code, 200)
+            self.assertTrue(applicant.post('/api/login', json=auth).get_json()['verification_required'])
+            self.assertEqual(applicant.post('/verify-email', data={'token': token + 'wrong'}).status_code, 400)
+            self.assertEqual(applicant.post('/api/resend-verification', json={'email': auth['email']}).status_code, 200)
+            self.assertEqual(send.call_count, 1)
+            verified = applicant.post('/verify-email', data={'token': token})
+            self.assertEqual(verified.status_code, 200)
+            self.assertEqual(verified.headers['Referrer-Policy'], 'no-referrer')
+            login = applicant.post('/api/login', json=auth)
+            self.assertEqual(login.status_code, 403)
+            self.assertFalse(login.get_json()['is_approved'])
+            self.assertEqual(applicant.post('/verify-email', data={'token': token}).status_code, 200)
+            self.assertEqual(len(admin.get('/api/notifications').get_json()['notifications']), 1)
+            self.assertEqual(admin.get('/api/admin/approval-requests').get_json()['requests'][0]['id'], first)
+            with patch.dict(os.environ, {'APPROVAL_EMAIL_ENABLED': 'false'}):
+                self.assertEqual(admin.post('/api/admin/approve-join-request', json={'request_id': first}).status_code, 200)
+            self.assertEqual(applicant.post('/api/login', json=auth).get_json()['redirect_url'], '/dashboard/resident')
+
+    def test_failed_signup_email_can_be_resent_without_enabling_access(self):
+        client = app.test_client()
+        payload = {'email': 'verify-business@example.test', 'password': 'business-local-1', 'full_name': 'Email Business QA',
+                   'user_type': 'business', 'phone': '9000000010', 'business_name': 'Test provider'}
+        with patch.dict(os.environ, {'SIGNUP_EMAIL_VERIFICATION_ENABLED': 'true'}), patch('app.auth_mail_settings', return_value=None):
+            self.assertEqual(client.post('/api/signup', json=payload).status_code, 503)
+            with app.app_context():
+                self.assertIsNone(User.query.filter_by(email=payload['email']).first())
+        config = {'SIGNUP_EMAIL_VERIFICATION_ENABLED': 'true', 'RESEND_API_KEY': 'test-only',
+                  'URVOIC_EMAIL_FROM': 'Urvoic <accounts@example.test>'}
+        with patch.dict(os.environ, config), patch('app.requests.post') as send:
+            send.side_effect = OSError('mock offline')
+            signup = client.post('/api/signup', json=payload)
+            self.assertEqual(signup.get_json()['verification_email_status'], 'failed')
+            self.assertEqual(client.get('/api/current-user').status_code, 401)
+            self.assertTrue(client.post('/api/login', json=payload).get_json()['verification_required'])
+            with app.app_context():
+                user = User.query.filter_by(email=payload['email']).one()
+                user.email_verification_sent_at -= timedelta(minutes=2)
+                db.session.commit()
+            send.side_effect = None
+            send.return_value.json.return_value = {'id': 'resent-test'}
+            self.assertEqual(client.post('/api/resend-verification', json={'email': payload['email']}).status_code, 200)
+            tok = send.call_args.kwargs['json']['text'].split('#verification=')[1].split()[0]
+            self.assertEqual(client.post('/verify-email', data={'token': tok}).status_code, 200)
+            self.assertEqual(client.post('/api/login', json=payload).get_json()['redirect_url'], '/dashboard/business')
+
+    def test_society_founder_and_legacy_google_signin_cannot_bypass_email_verification(self):
+        client = app.test_client()
+        email = 'founder-test@gmail.com'
+        payload = dict(society_name='Verification Founder Test', address='Test Street', city_state_pincode='Test City 123456',
+                       admin_flat_number='A-101', admin_name='Founding Admin', admin_email=email, admin_phone='9100000000',
+                       password='founder-test-password')
+        config = {'SIGNUP_EMAIL_VERIFICATION_ENABLED': 'true', 'RESEND_API_KEY': 'test-only',
+                  'URVOIC_EMAIL_FROM': 'Urvoic <accounts@example.test>', 'GOOGLE_OAUTH_CLIENT_ID': 'fake',
+                  'GOOGLE_OAUTH_CLIENT_SECRET': 'fake'}
+        with patch.dict(os.environ, config), patch('app.requests.post') as send:
+            send.return_value.json.return_value = {'id': 'founder-test'}
+            self.assertEqual(client.post('/api/register-society', json=payload).status_code, 200)
+            token = send.call_args.kwargs['json']['text'].split('#verification=')[1].split()[0]
+        self.assertEqual(client.get('/api/current-user').status_code, 401)
+        self.assertEqual(client.get('/api/societies?search=Verification+Founder').get_json()['societies'], [])
+        with client.session_transaction() as session:
+            session['google_auth_state'] = 'validation-state'
+        with patch.dict(os.environ, config), patch('google_auth.requests.post') as oauth, patch('google_auth.requests.get') as profile:
+            oauth.return_value.json.return_value = {'access_token': 'local-scripted'}
+            profile.return_value.json.return_value = {'email_verified': True, 'sub': 'local-google-id', 'email': email}
+            callback = client.get('/google_login/callback?code=example&state=validation-state')
+            self.assertEqual(callback.location, '/?verify=1')
+        with app.app_context():
+            self.assertIsNone(GoogleIdentity.query.filter_by(subject='local-google-id').first())
+        self.assertEqual(client.post('/api/login', json={'email': email, 'password': payload['password']}).status_code, 403)
+        self.assertEqual(client.post('/verify-email', data={'token': token}).status_code, 200)
+        self.assertEqual(client.post('/api/login', json={'email': email, 'password': payload['password']}).get_json()['redirect_url'],
+                         '/dashboard/admin')
+
+    def test_password_reset_email_is_single_use_and_revokes_existing_sessions(self):
+        existing, requester = app.test_client(), app.test_client()
+        email = 'admin_a@test.com'
+        self.assertEqual(self.login_as(existing, email).status_code, 200)
+        config = {'RESEND_API_KEY': 'test-only', 'URVOIC_EMAIL_FROM': 'Urvoic <accounts@example.test>',
+                  'URVOIC_PUBLIC_BASE_URL': 'https://qa.example.test'}
+        with patch.dict(os.environ, config), patch('app.requests.post') as send:
+            send.return_value.json.return_value = {'id': 'reset-test'}
+            unknown = requester.post('/api/forgot-password', json={'email': 'unknown@example.test'})
+            response = requester.post('/api/forgot-password', json={'email': email})
+            self.assertEqual(unknown.get_json(), response.get_json())
+            self.assertEqual(send.call_count, 1)
+            recovery = send.call_args.kwargs['json']
+            self.assertEqual(recovery['to'], [email])
+            token = recovery['text'].split('https://qa.example.test/?reset=1#recovery=')[1].split()[0]
+            self.assertNotIn(token, response.get_data(as_text=True))
+            requester.post('/api/forgot-password', json={'email': email})
+            self.assertEqual(send.call_count, 1)
+            with app.app_context():
+                record = PasswordResetToken.query.filter_by(user_id=self.ids['admin_a'], used=False).one()
+                self.assertNotEqual(record.token, token)
+            body = {'token': token, 'new_password': 'changed-secret-123'}
+            self.assertEqual(requester.post('/api/reset-password', json=body).status_code, 200)
+            self.assertEqual(requester.post('/api/reset-password', json=body).status_code, 400)
+            self.assertEqual(existing.get('/api/current-user').status_code, 401)
+            self.assertEqual(self.login_as(requester, email).status_code, 401)
+            self.assertEqual(self.login_as(requester, email, body['new_password']).status_code, 200)
 
     def test_signup_cannot_escalate_to_admin(self):
         client = app.test_client()

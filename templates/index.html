@@ -12,7 +12,7 @@
     <link rel="icon" type="image/png" href="/static/urvoic-mark.png">
     <link rel="manifest" href="/static/manifest.json">
     <title>Urvoic - Community Platform</title>
-    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/style.css?v=auth-email-1">
     <link rel="stylesheet" href="/static/society-picker.css?v=1">
     <link rel="stylesheet" href="/static/dashboard-interactions.css?v=notice-layout-1">
     <script src="/static/dashboard-interactions.js?v=notice-layout-1" defer></script>
@@ -24,20 +24,26 @@
     <div id="toastContainer" class="toast-container"></div>
 
     <div class="sidebar-overlay" id="sidebarOverlay"></div>
-    <aside class="sidebar" id="appSidebar">
-        <a onclick="navigateToLogin('signup', 'business')" class="sidebar-btn-business">For businesses</a>
-        <a onclick="navigateToLogin('signin', 'resident')" class="sidebar-link">
+    <aside class="sidebar" id="appSidebar" inert aria-label="Site menu">
+        <div class="public-sidebar-heading">
+            <div><small>Urvoic</small><strong>Explore</strong></div>
+            <button type="button" class="public-sidebar-close" aria-label="Close menu" onclick="toggleSidebar()">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+            </button>
+        </div>
+        <button type="button" onclick="navigateToLogin('signup', 'business')" class="sidebar-btn-business">For businesses</button>
+        <button type="button" onclick="navigateToLogin('signin', 'resident')" class="sidebar-link">
             Log in <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                 stroke-linecap="round" stroke-linejoin="round">
                 <path d="M5 12h14M12 5l7 7-7 7" />
             </svg>
-        </a>
-        <a onclick="navigateToLogin('signup', 'resident')" class="sidebar-link">
+        </button>
+        <button type="button" onclick="navigateToLogin('signup', 'resident')" class="sidebar-link">
             Sign up <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                 stroke-linecap="round" stroke-linejoin="round">
                 <path d="M5 12h14M12 5l7 7-7 7" />
             </svg>
-        </a>
+        </button>
     </aside>
 
     <div class="notification-overlay" id="notificationOverlay"></div>
@@ -94,7 +100,7 @@
                             <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
                         </svg>
                     </button>
-                    <button class="icon-btn" id="menuBtn" aria-label="menu" onclick="toggleSidebar()">
+                    <button class="icon-btn" id="menuBtn" aria-label="Open menu" aria-controls="appSidebar" aria-expanded="false" onclick="toggleSidebar()">
                         <svg id="burgerIcon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="white"
                             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <line x1="3" y1="12" x2="21" y2="12"></line>
@@ -469,15 +475,8 @@
                                     class="form-input" placeholder="Enter your email or username" required></div>
                             <div class="form-group"><label for="residentLoginPassword">Password</label><input id="residentLoginPassword" name="password" type="password" autocomplete="current-password" class="form-input"
                                     placeholder="••••••••" required></div>
-                            <a onclick="showForgotPasswordModal()" class="forgot-pass-link">Forgot password?</a>
+                            {% if email_verification_enabled or password_recovery_enabled %}<div class="auth-helpers">{% if email_verification_enabled %}<button type="button" onclick="openVerificationDialog(this.form.elements.email.value)" class="forgot-pass-link">Resend verification email</button>{% endif %}{% if password_recovery_enabled %}<button type="button" onclick="showForgotPasswordModal(this.form.elements.email.value)" class="forgot-pass-link">Forgot password?</button>{% endif %}</div>{% endif %}
                             <button type="submit" class="form-submit-btn">Sign In</button>
-                            <div class="social-divider">or</div>
-                            <button type="button" class="social-btn" onclick="window.location.href='/google_login'"><svg role="img" viewBox="0 0 24 24"
-                                    xmlns="http://www.w3.org/2000/svg">
-                                    <path
-                                        d="M12.48 10.92v3.28h7.84c-.24 1.84-.85 3.18-1.73 4.1-1.02 1.08-2.58 1.9-4.96 1.9-4.21 0-7.6-3.41-7.6-7.6s3.39-7.6 7.6-7.6c2.38 0 3.86.91 4.73 1.75l2.7-2.7C18.75 1.5 15.9.5 12.48.5c-6.62 0-12 5.38-12 12s5.38 12 12 12c6.94 0 11.7-4.84 11.7-11.82 0-.73-.07-1.42-.2-2.08h-11.5z"
-                                        fill="#4285F4" />
-                                </svg> Sign in with Google</button>
                         </form>
 
                         <form id="residentSignUpForm" class="login-form"
@@ -515,6 +514,7 @@
                                         onclick="setRole(this, 'guard')">Guard</button>
                                 </div>
                             </div>
+                            {% if email_verification_enabled %}<p class="auth-help">Verify your email first. Your society admin also needs to approve your request before you can sign in.</p>{% endif %}
                             <button type="submit" class="form-submit-btn">Sign Up</button>
                         </form>
 
@@ -524,15 +524,8 @@
                                     class="form-input" placeholder="Enter your email or username" required></div>
                             <div class="form-group"><label for="businessLoginPassword">Password</label><input id="businessLoginPassword" name="password" type="password" autocomplete="current-password" class="form-input"
                                     placeholder="••••••••" required></div>
-                            <a onclick="showForgotPasswordModal()" class="forgot-pass-link">Forgot password?</a>
+                            {% if email_verification_enabled or password_recovery_enabled %}<div class="auth-helpers">{% if email_verification_enabled %}<button type="button" onclick="openVerificationDialog(this.form.elements.email.value)" class="forgot-pass-link">Resend verification email</button>{% endif %}{% if password_recovery_enabled %}<button type="button" onclick="showForgotPasswordModal(this.form.elements.email.value)" class="forgot-pass-link">Forgot password?</button>{% endif %}</div>{% endif %}
                             <button type="submit" class="form-submit-btn">Sign In</button>
-                            <div class="social-divider">or</div>
-                            <button type="button" class="social-btn" onclick="window.location.href='/google_login'"><svg role="img" viewBox="0 0 24 24"
-                                    xmlns="http://www.w3.org/2000/svg">
-                                    <path
-                                        d="M12.48 10.92v3.28h7.84c-.24 1.84-.85 3.18-1.73 4.1-1.02 1.08-2.58 1.9-4.96 1.9-4.21 0-7.6-3.41-7.6-7.6s3.39-7.6 7.6-7.6c2.38 0 3.86.91 4.73 1.75l2.7-2.7C18.75 1.5 15.9.5 12.48.5c-6.62 0-12 5.38-12 12s5.38 12 12 12c6.94 0 11.7-4.84 11.7-11.82 0-.73-.07-1.42-.2-2.08h-11.5z"
-                                        fill="#4285F4" />
-                                </svg> Sign in with Google</button>
                         </form>
 
                         <form id="businessSignUpForm" class="login-form"
@@ -553,6 +546,7 @@
                                     class="form-input" placeholder="e.g., Electrician, Grocery, Cleaning..." required>
                             </div>
 
+                            {% if email_verification_enabled %}<p class="auth-help">We’ll send a verification link to this email before you can sign in.</p>{% endif %}
                             <button type="submit" class="form-submit-btn">Register Business</button>
                         </form>
 
@@ -574,6 +568,7 @@
                                     class="form-input" placeholder="For verification" autocomplete="tel" maxlength="20" required></div>
                             <div class="form-group"><label for="societyAdminPassword">Password</label><input id="societyAdminPassword" name="password" type="password" class="form-input"
                                     placeholder="At least 8 characters" autocomplete="new-password" minlength="8" required></div>
+                            {% if email_verification_enabled %}<p class="auth-help">We’ll send a verification link to the admin email before you can sign in.</p>{% endif %}
                             <button type="submit" class="form-submit-btn">Register Society</button>
                         </form>
                     </div>
@@ -617,7 +612,47 @@
         </div>
     </div>
 
-    <script src="{{ url_for('static', filename='script.js', v='contact-two-1') }}"></script>
+    {% if email_verification_enabled %}
+    <dialog class="auth-dialog" id="verifyEmailDialog" aria-labelledby="verifyEmailTitle">
+        <div class="auth-dialog-heading"><h2 id="verifyEmailTitle">Verify your email</h2><button type="button" class="auth-dialog-close" aria-label="Close" data-close-auth>×</button></div>
+        <p id="verifyEmailInstructions"></p>
+        <form id="resendVerificationForm">
+            <label for="verifyEmailInput">Account email</label>
+            <input type="email" id="verifyEmailInput" name="email" class="form-input" autocomplete="email" required>
+            <div class="auth-feedback" role="status" aria-live="polite"></div>
+            <button type="submit" class="form-submit-btn">Resend verification email</button>
+        </form>
+    </dialog>
+    {% endif %}
+    {% if password_recovery_enabled %}
+    <dialog class="auth-dialog" id="forgotPasswordDialog" aria-labelledby="forgotPasswordTitle">
+        <div class="auth-dialog-heading"><h2 id="forgotPasswordTitle">Reset your password</h2><button type="button" class="auth-dialog-close" aria-label="Close" data-close-auth>×</button></div>
+        <form id="requestResetForm">
+            <p>Enter your account email to request password reset instructions.</p>
+            <label for="forgotEmail">Account email</label>
+            <input type="email" id="forgotEmail" name="email" class="form-input" autocomplete="email" required>
+            <div class="auth-feedback" role="status" aria-live="polite"></div>
+            <button type="submit" class="form-submit-btn">Send reset email</button>
+            <button type="button" id="useResetCode" class="forgot-pass-link">I already have a reset code</button>
+        </form>
+        <form id="confirmResetForm" hidden>
+            <p id="resetInstructions">Enter the code from your email and choose a new password.</p>
+            <div id="resetCodeGroup">
+                <label for="resetToken">Reset code</label>
+                <input type="text" id="resetToken" name="token" class="form-input" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" required>
+            </div>
+            <label for="newPassword">New password</label>
+            <input type="password" id="newPassword" name="new_password" class="form-input" autocomplete="new-password" minlength="8" required>
+            <label for="confirmNewPassword">Confirm new password</label>
+            <input type="password" id="confirmNewPassword" name="confirm_password" class="form-input" autocomplete="new-password" required>
+            <div class="auth-feedback" role="status" aria-live="polite"></div>
+            <button type="submit" class="form-submit-btn">Update password</button>
+            <button type="button" id="requestAnotherReset" class="forgot-pass-link">Request another email</button>
+        </form>
+    </dialog>
+
+    {% endif %}
+    <script src="{{ url_for('static', filename='script.js', v='auth-email-2') }}"></script>
     <script>
         let demoOpener;
         function showDemoPopup() {

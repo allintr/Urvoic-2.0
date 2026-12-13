@@ -1,4 +1,5 @@
 import os
+from datetime import datetime
 import secrets
 
 import requests
@@ -39,7 +40,7 @@ def login():
 
 @google_auth.route('/google_login/callback')
 def callback():
-    from app import GoogleIdentity, User, dashboard_path, db
+    from app import GoogleIdentity, User, account_email_ready, dashboard_path, db
 
     state = session.pop('google_auth_state', '')
     incoming = request.args.get('state', '')
@@ -70,6 +71,8 @@ def callback():
         user = User.query.filter(func.lower(User.email) == email).first()
     if user and user.role == 'super_admin':
         return 'Use your password to sign in to this existing account.', 409
+    if user and not account_email_ready(user):
+        return redirect('/?verify=1')
     if user and not identity:
         if not (email.endswith('@gmail.com') or claims.get('hd')):
             return 'Use your password to sign in to this existing account.', 409
@@ -90,7 +93,7 @@ def callback():
 
 @google_auth.route('/google_login/onboarding', methods=['GET', 'POST'])
 def onboarding():
-    from app import ApprovalRequest, GoogleIdentity, User, db, emit_notification, find_society, queue_society_application_notifications
+    from app import ApprovalRequest, GoogleIdentity, User, account_email_ready, db, emit_notification, find_society, queue_society_application_notifications
 
     profile = session.get('google_onboarding')
     if not profile:
@@ -102,6 +105,9 @@ def onboarding():
         if not csrf or not secrets.compare_digest(csrf.encode(), supplied.encode()):
             return 'Form expired. Reopen the society join page.', 400
         society = find_society(request.form.get('society'))
+        owner = db.session.get(User, society.admin_id) if society and society.admin_id else None
+        if owner and not account_email_ready(owner):
+            society = None
         flat = request.form.get('flat', '').strip().upper()
         phone = request.form.get('phone', '').strip()
         if society and 0 < len(flat) <= 50 and 0 < len(phone) <= 20:
@@ -111,7 +117,8 @@ def onboarding():
                 return redirect('/?pending_approval=1')
             if not user:
                 user = User(email=profile['email'], full_name=profile['name'],
-                            user_type='resident', role='resident', is_approved=False, phone=phone)
+                            user_type='resident', role='resident', is_approved=False, phone=phone,
+                            email_verified_at=datetime.utcnow())
                 user.set_password(secrets.token_urlsafe(32))
                 db.session.add(user)
             user.society_id = society.id

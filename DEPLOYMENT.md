@@ -29,3 +29,22 @@ Business memberships already granted are visible and can be revoked in the Super
 The authenticated chat API shows only messages sent within the last seven days. This includes conversation history, last-message previews, and user photos tied to a message. PostgreSQL migration 006 adds an indexed, bounded purge and a private-by-default group access table. It schedules the purge every 15 minutes if the project's existing Supabase Cron is usable by the database role. The app also runs a bounded fallback sweep on chat activity; its database advisory lock avoids overlapping jobs. On a sleeping free web service without a database schedule, physical removal resumes on the next chat access. No configuration enables public access to messages. Managed backup copies follow the database provider's backup retention.
 
 After the owner approves enabling destruction of already-expired rows, verify the scheduled job on the **actual Urvoic database** (do not run it on another project). If Supabase Cron is not enabled, ask the project operator to enable it and schedule `SELECT public.urvoic_purge_chat_messages(5000)` every 15 minutes. Do not expose the purge through a client API. The operator can run one bounded sweep through `flask --app app purge-expired-chat-messages`.
+
+
+## Account email and verification
+
+Configure `RESEND_API_KEY`, `URVOIC_EMAIL_FROM` (on a verified sender domain), and
+`URVOIC_PUBLIC_BASE_URL` (the HTTPS origin users open) in the deployment's
+secret settings. The app uses Resend over HTTPS. The existing `SMTP_*` settings
+are a fallback for a host that supports outbound SMTP with TLS; Render Free
+blocks the standard SMTP ports. Never commit an API key or send it in chat.
+
+Verify that a password reset arrives at an authorized test inbox before setting
+`SIGNUP_EMAIL_VERIFICATION_ENABLED=true` or exposing Forgot password with
+`PASSWORD_RECOVERY_UI_ENABLED=true`. Both switches default to off so new users
+are not stranded. With signup verification on, new local signups must verify their email;
+members who need society approval still have to be approved after verification.
+Existing users are not forced to re-verify. Email verification links expire in
+24 hours. Password resets expire in one hour, are single-use, and invalidate
+existing browser sessions for that account. Google OAuth code remains available
+but the homepage sign-in option is hidden.
