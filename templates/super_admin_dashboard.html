@@ -6,19 +6,14 @@
     <title>Super Admin | Urvoic</title>
     <link rel="icon" href="/static/urvoic-mark.png">
     <link rel="stylesheet" href="/static/super-admin.css">
+    <link rel="stylesheet" href="/static/workspace.css">
     <script src="/static/platform-admin.js" defer></script>
 </head>
-<body>
+<body class="platform-workspace">
 <header class="platform-header">
     <a href="/dashboard/super-admin"><img src="/static/urvoic-mark.png" alt="">Urvoic</a>
     <button id="platform-sign-out" type="button">Sign out</button>
 </header>
-<main>
-    <div class="platform-title">
-        <h1>Super Admin</h1>
-        <p>Manage society admins, platform billing and business memberships.</p>
-    </div>
-    <p id="platform-status" role="status">Loading platform data…</p>
     <nav aria-label="Administration sections">
         <a href="#requests">Business requests</a>
         <a href="#memberships">Memberships</a>
@@ -26,6 +21,13 @@
         <a href="#billing">Platform billing</a>
         <a href="#accounts">Accounts</a>
     </nav>
+<main class="platform-content">
+    <div class="platform-title">
+        <h1>Platform overview</h1>
+        <p>Manage society admins, platform billing and business memberships.</p>
+    </div>
+    <p id="platform-status" role="status">Loading platform data…</p>
+
     <section id="requests"><h2>Business requests</h2><div id="platform-requests"></div></section>
     <section id="memberships"><h2>Approved memberships</h2><div id="platform-memberships"></div></section>
     <section id="societies"><h2>Societies and admins</h2><div id="platform-societies"></div></section>

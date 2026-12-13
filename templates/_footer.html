@@ -1,41 +1,48 @@
 <footer class="site-footer">
     <div class="footer-content container">
-        <div class="footer-top">
-            <img src="/static/urvoic-mark.png" alt="Urvoic Logo" class="footer-logo" />
-            <span class="footer-brand-name">Urvoic</span>
+        <div class="footer-feature">
+            <div class="footer-top">
+                <img src="/static/urvoic-mark.png" alt="" class="footer-logo">
+                <span class="footer-brand-name">Urvoic</span>
+            </div>
+            {% if public_footer %}<p>Society management for residents, committees, security teams and local businesses.</p>{% endif %}
         </div>
         <div class="footer-links-grid">
             <div class="footer-col">
-                <h5>Company</h5>
+                <h5>Urvoic</h5>
                 <ul>
-                    <li><a onclick="navigateToInfo('about')">About Us</a></li>
-                    <li><a onclick="navigateToInfo('contact')">Contact</a></li>
+                    <li><button type="button" onclick="navigateToInfo('about')">About us</button></li>
+                    <li><button type="button" onclick="navigateToInfo('contact')">Contact</button></li>
                 </ul>
             </div>
             <div class="footer-col">
                 <h5>Community</h5>
                 <ul>
-                    <li><a onclick="navigateToInfo('help')">Help Center</a></li>
+                    <li><button type="button" onclick="navigateToInfo('help')">Help centre</button></li>
+                    {% if public_footer %}
+                    <li><button type="button" onclick="navigateToLogin('signup', 'resident')">Sign up</button></li>
+                    <li><button type="button" onclick="navigateToLogin('signin', 'resident')">Sign in</button></li>
+                    {% endif %}
                 </ul>
             </div>
             <div class="footer-col">
                 <h5>Legal</h5>
                 <ul>
-                    <li><a onclick="navigateToInfo('privacy')">Privacy Policy</a></li>
-                    <li><a onclick="navigateToInfo('terms')">Terms &amp; Conditions</a></li>
-                    <li><a onclick="navigateToInfo('guidelines')">Guidelines</a></li>
+                    <li><button type="button" onclick="navigateToInfo('privacy')">Privacy policy</button></li>
+                    <li><button type="button" onclick="navigateToInfo('terms')">Terms &amp; conditions</button></li>
+                    <li><button type="button" onclick="navigateToInfo('guidelines')">Guidelines</button></li>
                 </ul>
             </div>
             <div class="footer-col">
-                <h5>Contact</h5>
+                <h5>Get in touch</h5>
                 <ul>
-                    <li><strong>Email:</strong> urvoiccontact@gmail.com</li>
-                    <li><strong>Phone:</strong> +91 8750416383</li>
+                    <li><a href="mailto:urvoiccontact@gmail.com">urvoiccontact@gmail.com</a></li>
+                    <li><a href="tel:+918750416383">+91 87504 16383</a></li>
                 </ul>
             </div>
         </div>
         <div class="footer-bottom">
-            <p class="copyright">&copy; 2025 Urvoic. All rights reserved.</p>
+            <p class="copyright">&copy; Urvoic. All rights reserved.</p>
         </div>
     </div>
 </footer>

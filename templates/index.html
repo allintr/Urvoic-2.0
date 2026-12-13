@@ -15,9 +15,10 @@
     <link rel="stylesheet" href="/static/style.css">
     <link rel="stylesheet" href="/static/dashboard-interactions.css">
     <script src="/static/dashboard-interactions.js" defer></script>
+    <link rel="stylesheet" href="/static/workspace.css">
 </head>
 
-<body>
+<body class="public-site">
 
     <div id="toastContainer" class="toast-container"></div>
 
@@ -71,7 +72,13 @@
                         class="brand-image" />
                     <span class="brand-name">Urvoic</span>
                 </a>
+                <nav class="public-nav" aria-label="Main navigation">
+                    <button type="button" onclick="navigateToHome(); document.getElementById('product').scrollIntoView()">Product</button>
+                    <button type="button" onclick="navigateToLogin('register', 'resident')">Register a society</button>
+                    <button type="button" onclick="navigateToLogin('signup', 'business')">For businesses</button>
+                </nav>
                 <div class="header-actions">
+                    <button type="button" class="public-signin" onclick="navigateToLogin('signin', 'resident')">Sign in</button>
                     <button class="icon-btn" aria-label="search" onclick="focusSearch()">
                         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="white" stroke-width="2"
                             stroke-linecap="round" stroke-linejoin="round">
@@ -106,64 +113,78 @@
         <div id="landing-view" class="view-section active-view">
             <main class="hero">
                 <div class="hero-inner">
-                    <h1 class="hero-title">A better society starts with us</h1>
-                    <p class="hero-sub">Connect, Communicate &amp; Solve problems</p>
-                    <div class="search-row">
-                        <input id="mainSearchInput" class="search-input" placeholder="Join my society"
-                            aria-label="Join my society" />
-                        <button class="search-btn" aria-label="search-button"
-                            onclick="navigateToLogin('signup', 'resident')">
-                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="white" stroke-width="2"
-                                stroke-linecap="round" stroke-linejoin="round">
-                                <circle cx="11" cy="11" r="8"></circle>
-                                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-                            </svg>
-                        </button>
+                    <div class="public-hero-copy">
+                        <h1 class="hero-title">Society life, <span>made simpler.</span></h1>
+                        <p class="hero-sub">Manage visitors, dues and everyday requests. Stay connected with everyone who keeps your society running.</p>
+                        <form class="search-row" onsubmit="event.preventDefault(); navigateToLogin('signup', 'resident')">
+                            <input id="mainSearchInput" class="search-input" placeholder="Enter your society name" aria-label="Society name" />
+                            <button type="submit" class="search-btn">Join society</button>
+                        </form>
+                        <div class="public-hero-actions"><button type="button" class="urv-button urv-button--outline" onclick="showDemoPopup()">View demo <span aria-hidden="true">↗</span></button><button type="button" class="urv-button urv-button--text" onclick="navigateToLogin('register', 'resident')">Register your society</button></div>
                     </div>
-                    <div class="sub-links">
-                        <a class="sub-link" onclick="navigateToLogin('register', 'resident')">Register my society</a>
+                    <div class="public-preview" aria-label="Example society overview">
+                        <div class="public-preview-title"><img src="/static/urvoic-mark.png" alt="" width="34" height="34"><div><strong>Society overview</strong><small>Example dashboard</small></div></div>
+                        <div class="public-preview-summary">
+                            <div><small>Visitors today</small><strong>24</strong></div>
+                            <div><small>Open requests</small><strong>06</strong></div>
+                        </div>
+                        <div class="public-preview-list">
+                            <div><span class="preview-symbol preview-symbol--mint" aria-hidden="true">↗</span><span><strong>Visitor permissions</strong><small>Approve entries as they arrive</small></span></div>
+                            <div><span class="preview-symbol preview-symbol--blue" aria-hidden="true">₹</span><span><strong>Society payments</strong><small>Manage dues and receipts</small></span></div>
+                            <div><span class="preview-symbol preview-symbol--amber" aria-hidden="true">✓</span><span><strong>Maintenance requests</strong><small>Follow up through resolution</small></span></div>
+                        </div>
                     </div>
                 </div>
             </main>
 
-            <section class="services-section">
+            <section class="services-section" id="product">
                 <div class="container">
                     <div class="services-wrapper" id="servicesWrapper">
                         <div id="servicesMain" class="services-content">
-                            <h3 class="section-title">Services we are going to provide to the community</h3>
-                            <div class="services-grid">
-                                <div class="service-card residents-card" onclick="showResidentsDetails()">
-                                    <div class="service-icon"><svg viewBox="0 0 24 24" width="36" height="36"
-                                            fill="none" stroke="#0b2f3a" stroke-width="1.5" stroke-linecap="round"
-                                            stroke-linejoin="round">
-                                            <circle cx="12" cy="8" r="3"></circle>
-                                            <path d="M5.5 20a6.5 6.5 0 0113 0"></path>
-                                        </svg></div>
-                                    <div class="service-label">Residents</div>
+                            <div class="public-section-heading">
+                                <h2 id="product-title">One platform for the whole society</h2>
+                                <p>Explore the tools for your day-to-day work.</p>
+                            </div>
+                            <div class="product-roles" aria-labelledby="product-title">
+                            <article class="product-role product-role--mint">
+                                <div class="product-role-copy">
+                                    <p class="product-role-label">For society admins</p>
+                                    <h3>Manage your society</h3>
+                                    <p>Issue maintenance and individual bills, manage members, and publish notices.</p>
+                                    <button type="button" class="urv-button urv-button--outline" onclick="showSocietyAdminDetails()">Open admin features <span aria-hidden="true">↗</span></button>
                                 </div>
-                                <div class="service-card" onclick="showSocietyAdminDetails()">
-                                    <div class="service-icon"><svg viewBox="0 0 24 24" width="36" height="36"
-                                            fill="none" stroke="#0b2f3a" stroke-width="1.5" stroke-linecap="round"
-                                            stroke-linejoin="round">
-                                            <rect x="3" y="4" width="18" height="12" rx="2" ry="2"></rect>
-                                            <path d="M7 8h10"></path>
-                                            <path d="M7 12h10"></path>
-                                        </svg></div>
-                                    <div class="service-label">Society Admin</div>
+                                <div class="role-illustration" aria-hidden="true"><span></span><span></span><span></span></div>
+                            </article>
+                            <article class="product-role product-role--sand">
+                                <div class="product-role-copy">
+                                    <p class="product-role-label">For residents</p>
+                                    <h3>Manage your home</h3>
+                                    <p>Approve visitors, pay dues, raise requests, and stay in touch with neighbours.</p>
+                                    <button type="button" class="urv-button urv-button--outline" onclick="showResidentsDetails()">Open resident features <span aria-hidden="true">↗</span></button>
                                 </div>
-                                <div class="service-card" onclick="showBusinessDetails()">
-                                    <div class="service-icon"><svg viewBox="0 0 24 24" width="36" height="36"
-                                            fill="none" stroke="#0b2f3a" stroke-width="1.5" stroke-linecap="round"
-                                            stroke-linejoin="round">
-                                            <path d="M3 21h18"></path>
-                                            <path d="M7 21V10"></path>
-                                            <path d="M17 21V13"></path>
-                                            <rect x="9" y="3" width="6" height="7" rx="1" ry="1"></rect>
-                                        </svg></div>
-                                    <div class="service-label">Businesses</div>
+                                <div class="role-illustration" aria-hidden="true"><span></span><span></span><span></span></div>
+                            </article>
+                            <article class="product-role product-role--slate">
+                                <div class="product-role-copy">
+                                    <p class="product-role-label">For security teams</p>
+                                    <h3>Run the gate</h3>
+                                    <p>Check expected arrivals, request permission, and stay up to date on gate status.</p>
+                                    <button type="button" class="urv-button urv-button--outline" onclick="showSocietyAdminDetails()">Open gate features <span aria-hidden="true">↗</span></button>
                                 </div>
+                                <div class="role-illustration" aria-hidden="true"><span></span><span></span><span></span></div>
+                            </article>
+                            <article class="product-role product-role--lavender">
+                                <div class="product-role-copy">
+                                    <p class="product-role-label">For local businesses</p>
+                                    <h3>Serve your community</h3>
+                                    <p>Manage bookings and availability, and request placement in societies.</p>
+                                    <button type="button" class="urv-button urv-button--outline" onclick="showBusinessDetails()">Open business features <span aria-hidden="true">↗</span></button>
+                                </div>
+                                <div class="role-illustration" aria-hidden="true"><span></span><span></span><span></span></div>
+                            </article>
                             </div>
                         </div>
+
                         <div id="residentsDetails" class="residents-detail-view">
                             <div class="detail-header">
                                 <button class="back-btn" onclick="hideResidentsDetails()"><svg width="20" height="20"
@@ -171,7 +192,7 @@
                                         stroke-linecap="round" stroke-linejoin="round">
                                         <path d="M19 12H5M12 19l-7-7 7-7" />
                                     </svg> Back</button>
-                                <div class="detail-title">Society is in your hands now!</div>
+                                <div class="detail-title">Resident tools</div>
                             </div>
                             <div class="detail-layout">
                                 <div class="service-card detail-sidebar-card">
@@ -233,7 +254,7 @@
                                         stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                         <path d="M19 12H5M12 19l-7-7 7-7" />
                                     </svg> Back</button>
-                                <div class="detail-title">Society is in your hands now!</div>
+                                <div class="detail-title">Society administration</div>
                             </div>
                             <div class="admin-subsection">
                                 <div class="detail-layout">
@@ -389,49 +410,34 @@
                 </div>
             </section>
 
-            <section class="promo-banner">
-                <div class="container banner-inner">
-                    <div class="banner-text">
-                        <h4 class="banner-title">Looking to grow your business?</h4>
-                        <p class="banner-sub">Increase your work with communities</p>
+            <section class="public-next" aria-labelledby="get-started-title">
+                <div class="public-next-inner">
+                    <div>
+                        <h2 id="get-started-title">See how Urvoic fits your society</h2>
+                        <p>Try the dashboards for yourself or set up your society when you are ready.</p>
                     </div>
-                    <div class="banner-action"><button class="btn-primary"
-                            onclick="navigateToLogin('signup', 'business')">Get started</button></div>
-                </div>
-            </section>
-
-            <section class="signup-options">
-                <div class="footer-inner container signup-inner">
-                    <h4>Shape a better living together</h4>
-                    <p class="signup-subtext">Your voice improves your living together</p>
-                    <div class="signup-image-wrapper"><img src="https://i.ibb.co/mCmvRj6x/IMG-20251110-221150.jpg"
-                            alt="Community" class="signup-vertical-image" /></div>
-                    <div class="button-row">
-                        <button onclick="navigateToLogin('signup', 'resident')" class="btn-option btn-secondary">Join my society</button>
-                        <button onclick="showDemoPopup()" class="btn-option btn-secondary">See Demo</button>
-                        <button onclick="navigateToLogin('register', 'resident')" class="btn-option btn-secondary">Register a Society</button>
+                    <div class="public-next-actions">
+                        <button type="button" class="urv-button urv-button--light" onclick="showDemoPopup()">View role demos</button>
+                        <button type="button" class="urv-button urv-button--on-dark" onclick="navigateToLogin('register', 'resident')">Register a society</button>
                     </div>
                 </div>
             </section>
-
-            <section class="we-are-section">
-                <div class="container">
-                    <div class="we-are-inner">
-                        <div class="we-are-text">
-                            <h4 class="we-are-title">We're Urvoic</h4>
-                            <img src="https://i.ibb.co/JwfKGWwJ/IMG-20251110-220238.jpg" alt="Community"
-                                class="we-are-image" />
-                            <p class="we-are-sub">A community based Society platform. A platform where people living in
-                                the same society can Connect, Communicate, Solve problems &amp; make better choices
-                                together.</p>
-                        </div>
-                    </div>
+            <section class="public-business" aria-labelledby="partner-heading">
+                <div>
+                    <h2 id="partner-heading">Offer services in your community</h2>
+                    <p>Create a business profile to manage bookings and request access to a society.</p>
                 </div>
+                <button type="button" class="urv-button urv-button--outline" onclick="navigateToLogin('signup', 'business')">Create a business profile <span aria-hidden="true">↗</span></button>
             </section>
         </div>
 
         <div id="login-view" class="view-section">
             <main class="login-main">
+                <div class="public-auth-intro">
+                    <img src="/static/urvoic-mark.png" alt="" width="52" height="52">
+                    <h1>Your Urvoic account</h1>
+                    <p>Sign in to your society workspace, create an account or register a society.</p>
+                </div>
                 <div class="login-card">
                     <button onclick="navigateToHome()"
                         style="background:none; border:none; color:var(--muted); cursor:pointer; margin-bottom:15px; display:flex; align-items:center; gap:5px; font-size:14px; font-weight:600;">
@@ -579,62 +585,21 @@
             </main>
         </div>
 
-        <footer class="site-footer">
-            <div class="footer-content container">
-                <div class="footer-top">
-                    <img src="/static/urvoic-mark.png" alt="Urvoic Logo"
-                        class="footer-logo" />
-                    <span class="footer-brand-name">Urvoic</span>
+        {% with public_footer=True %}
+        {% include '_footer.html' %}
+        {% endwith %}
+        <div id="demoModal" class="demo-modal modal-overlay" role="dialog" aria-labelledby="demo-modal-title" aria-modal="true" style="display: none;">
+            <div class="public-demo-dialog">
+                <div class="public-demo-heading">
+                    <h2 id="demo-modal-title">Try a Urvoic workspace</h2>
+                    <button type="button" class="urv-button urv-button--outline demo-close" aria-label="Close demo menu" onclick="closeDemoPopup()">×</button>
                 </div>
-                <div class="footer-links-grid">
-                    <div class="footer-col">
-                        <h5>Company</h5>
-                        <ul>
-                            <li><a onclick="navigateToInfo('about')">About Us</a></li>
-                            <li><a onclick="navigateToInfo('contact')">Contact</a></li>
-                        </ul>
-                    </div>
-                    <div class="footer-col">
-                        <h5>Community</h5>
-                        <ul>
-                            <li><a onclick="navigateToInfo('help')">Help Center</a></li>
-                            <li><a onclick="navigateToLogin('signup', 'resident')">Sign up</a></li>
-                            <li><a onclick="navigateToLogin('signin', 'resident')">Log in</a></li>
-                        </ul>
-                    </div>
-                    <div class="footer-col">
-                        <h5>Legal</h5>
-                        <ul>
-                            <li><a onclick="navigateToInfo('privacy')">Privacy Policy</a></li>
-                            <li><a onclick="navigateToInfo('terms')">Terms &amp; Conditions</a></li>
-                            <li><a onclick="navigateToInfo('guidelines')">Guidelines</a></li>
-                        </ul>
-                    </div>
-                    <div class="footer-col">
-                        <h5>Contact</h5>
-                        <ul>
-                            <li><strong>Email:</strong> urvoiccontact@gmail.com</li>
-                            <li><strong>Phone:</strong> +91 8750416383</li>
-                        </ul>
-                    </div>
-                </div>
-                <div class="footer-bottom">
-                    <p class="copyright">&copy; 2025 Urvoic. All rights reserved.</p>
-                </div>
-            </div>
-        </footer>
-        <div id="demoModal" class="demo-modal modal-overlay" role="dialog" aria-label="Urvoic demos" aria-modal="true" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center;">
-            <div style="background: white; border-radius: 12px; padding: 30px; max-width: 500px; width: 90%; box-shadow: 0 10px 40px rgba(0,0,0,0.2);">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
-                    <h2 style="margin: 0; color: #0b2f3a; font-size: 24px;">Demo Dashboards</h2>
-                    <button onclick="closeDemoPopup()" style="background: none; border: none; font-size: 24px; cursor: pointer; color: #666;">✕</button>
-                </div>
-                <p style="color: #666; margin-bottom: 20px;">Explore our platform by viewing demo dashboards for different user roles:</p>
-                <div style="display: grid; gap: 10px;">
-                    <a href="/demo_resident" target="_blank" style="padding: 12px 16px; background: #00b67a; color: white; text-decoration: none; border-radius: 8px; text-align: center; cursor: pointer; font-weight: 500;">👥 Resident Dashboard</a>
-                    <a href="/demo_admin" target="_blank" style="padding: 12px 16px; background: #0b2f3a; color: white; text-decoration: none; border-radius: 8px; text-align: center; cursor: pointer; font-weight: 500;">👔 Admin Dashboard</a>
-                    <a href="/demo_guard" target="_blank" style="padding: 12px 16px; background: #1a5f7a; color: white; text-decoration: none; border-radius: 8px; text-align: center; cursor: pointer; font-weight: 500;">🛡️ Guard Dashboard</a>
-                    <a href="/demo_business" target="_blank" style="padding: 12px 16px; background: #00a86b; color: white; text-decoration: none; border-radius: 8px; text-align: center; cursor: pointer; font-weight: 500;">🏪 Business Dashboard</a>
+                <p>Choose a role to open its interactive demo.</p>
+                <div class="public-demo-links">
+                    <a href="/demo_resident" target="_blank" rel="noopener">Resident <span aria-hidden="true">↗</span></a>
+                    <a href="/demo_admin" target="_blank" rel="noopener">Society admin <span aria-hidden="true">↗</span></a>
+                    <a href="/demo_guard" target="_blank" rel="noopener">Security guard <span aria-hidden="true">↗</span></a>
+                    <a href="/demo_business" target="_blank" rel="noopener">Business <span aria-hidden="true">↗</span></a>
                 </div>
             </div>
         </div>
@@ -642,19 +607,27 @@
 
     <script src="/static/script.js"></script>
     <script>
+        let demoOpener;
         function showDemoPopup() {
+            demoOpener = document.activeElement;
             const modal = document.getElementById('demoModal');
             modal.classList.add('active');
             modal.style.display = 'flex';
             document.body.style.overflow = 'hidden';
+            modal.querySelector('.demo-close').focus();
         }
 
         function closeDemoPopup() {
             const modal = document.getElementById('demoModal');
             modal.classList.remove('active');
             modal.style.display = 'none';
-            document.body.style.overflow = 'auto';
+            document.body.style.overflow = '';
+            demoOpener?.focus();
         }
+
+        document.getElementById('demoModal').addEventListener('keydown', event => {
+            if (event.key === 'Escape') closeDemoPopup();
+        });
 
         document.getElementById('demoModal').addEventListener('click', function(e) {
             if (e.target === this) {

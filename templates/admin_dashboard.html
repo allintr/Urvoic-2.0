@@ -12,15 +12,18 @@
     <script src="/static/dashboard-interactions.js" defer></script>
     <link rel="icon" href="/static/urvoic-mark.png">
     <script src="https://checkout.razorpay.com/v1/checkout.js" defer></script>
+    <link rel="stylesheet" href="/static/workspace.css">
+    <script src="/static/workspace.js" defer></script>
 </head>
-<body class="urvoic-dashboard">
+<body class="urvoic-dashboard workspace workspace--admin">
 <script>
     window.currentUserId = {{ current_user_id|tojson }};
 </script>
 
 <div id="toastContainer" class="toast-container"></div>
 
-<nav class="sidebar-nav" id="sidebar-nav">
+<nav class="sidebar-nav" id="sidebar-nav" aria-label="Workspace navigation">
+    <div class="workspace-brand"><img src="/static/urvoic-mark.png" alt="" width="38" height="38"><span>Urvoic<small>Society admin</small></span></div>
     <div class="sidebar-profile">
         <div class="profile-pic-placeholder">{{ user.full_name[0].upper() }}</div>
         <h4 class="profile-name">{{ user.full_name }}</h4>
@@ -28,13 +31,13 @@
         <a onclick="showMyProfilePage()" class="btn-sidebar btn-view-profile">View Profile</a>
     </div>
     <div class="sidebar-links">
-        <a onclick="showAdminDashboardPage()" class="btn-sidebar">Dashboard</a>
-        <a onclick="showManageMembersPage()" class="btn-sidebar">Manage Members</a>
-        <a onclick="showAnnouncementPage()" class="btn-sidebar">Announcements</a>
-        <a onclick="showMaintenancePage()" class="btn-sidebar">Maintenance</a>
-        <a onclick="showVisitorLogPage()" class="btn-sidebar">Visitor Log</a>
-        <a onclick="showPaymentsPage()" class="btn-sidebar">Payments</a>
-        <a onclick="showResidentsChatPage()" class="btn-sidebar">Residents Chat</a>
+        <button type="button" class="btn-sidebar" onclick="showAdminDashboardPage()" data-workspace-view="admin-dashboard-view"><i data-lucide="layout-dashboard" aria-hidden="true"></i><span>Home</span></button>
+        <button type="button" class="btn-sidebar" onclick="showManageMembersPage()" data-workspace-view="manage-members-view"><i data-lucide="users-round" aria-hidden="true"></i><span>Members</span></button>
+        <button type="button" class="btn-sidebar" onclick="showAnnouncementPage()" data-workspace-view="announcement-view"><i data-lucide="megaphone" aria-hidden="true"></i><span>Announcements</span></button>
+        <button type="button" class="btn-sidebar" onclick="showMaintenancePage()" data-workspace-view="maintenance-view"><i data-lucide="wrench" aria-hidden="true"></i><span>Maintenance</span></button>
+        <button type="button" class="btn-sidebar" onclick="showVisitorLogPage()" data-workspace-view="visitor-log-view"><i data-lucide="door-open" aria-hidden="true"></i><span>Visitor log</span></button>
+        <button type="button" class="btn-sidebar" onclick="showPaymentsPage()" data-workspace-view="payments-view"><i data-lucide="wallet" aria-hidden="true"></i><span>Payments</span></button>
+        <button type="button" class="btn-sidebar" onclick="showResidentsChatPage()" data-workspace-view="residents-chat-view"><i data-lucide="messages-square" aria-hidden="true"></i><span>Residents chat</span></button>
     </div>
     <div class="sidebar-footer">
         <a href="#" class="btn-sidebar btn-logout">
@@ -69,10 +72,11 @@
         <img src="/static/urvoic-mark.png" alt="Urvoic Logo" class="brand-image" />
         <span class="brand-name">Urvoic</span>
       </a>
+      <span class="workspace-location"><i data-lucide="building-2" aria-hidden="true"></i>{{ user.society_name or "Business workspace" }}</span>
       <div class="header-actions">
         <button class="icon-btn" onclick="focusSearch()"> <i data-lucide="search"></i> </button>
         <button class="icon-btn" onclick="toggleNotifications()"> <i data-lucide="bell"></i> </button>
-        <button class="icon-btn" id="hamburger-btn">
+        <button class="icon-btn" id="hamburger-btn" type="button" aria-label="Open navigation">
             <i data-lucide="menu" class="icon-menu"></i>
             <i data-lucide="x" class="icon-close"></i>
         </button>
@@ -83,8 +87,11 @@
   <div id="admin-dashboard-view" class="view-section active-view">
       <main class="hero">
         <div class="hero-inner">
-          <h1 class="hero-title">{{ user.society_name }}</h1>
-          <p class="hero-sub">Welcome back {{ user.full_name }}!</p> 
+          <div class="workspace-welcome">
+            <p class="workspace-eyebrow">Society overview</p>
+            <h1 class="hero-title">{{ user.society_name }}</h1>
+            <p class="hero-sub">Welcome back, {{ user.full_name }}.</p>
+          </div>
           <div class="search-row">
             <input id="heroSearchInput" class="search-input" placeholder="Search..." />
             <button class="search-btn" onclick="handleSearch()">
@@ -96,7 +103,7 @@
       
       <section class="dashboard-section">
         <div class="container">
-            <h3 class="section-title" style="text-align: left; margin-bottom: 20px; font-size: 20px;">Dashboard</h3>
+            <h3 class="section-title" style="text-align: left; margin-bottom: 20px; font-size: 20px;">Society at a glance</h3>
             <div class="dashboard-grid">
                 <div class="dashboard-card" onclick="showManageMembersPage('residents')">
                     <div class="dashboard-icon"><p class="dashboard-value" id="resident-count">0</p><div class="icon-bg bg-blue-light"><i data-lucide="users" class="text-blue" width="24" height="24"></i></div></div><p class="dashboard-title">Residents</p>
@@ -116,31 +123,31 @@
 
       <section class="services-section">
         <div class="container">
-          <h3 class="section-title">Society is in your hands now!</h3>
+          <h3 class="section-title">Quick actions</h3>
           <div class="services-grid">
-            <div class="service-card" onclick="showAnnouncementPage()">
+            <div class="service-card" role="button" tabindex="0" onclick="showAnnouncementPage()">
               <div class="service-icon"><i data-lucide="megaphone" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i></div>
-              <div class="service-label">Announcement</div>
+              <div class="workspace-card-copy"><div class="service-label">Announcement</div><p>Publish updates for your society</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
             </div>
-            <div class="service-card" onclick="showManageMembersPage()">
+            <div class="service-card" role="button" tabindex="0" onclick="showManageMembersPage()">
               <div class="service-icon"><i data-lucide="users" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i></div>
-              <div class="service-label">Manage Members</div>
+              <div class="workspace-card-copy"><div class="service-label">Manage Members</div><p>Review requests and manage access</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
             </div>
-            <div class="service-card" onclick="showMaintenancePage()">
+            <div class="service-card" role="button" tabindex="0" onclick="showMaintenancePage()">
               <div class="service-icon"><i data-lucide="wrench" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i></div>
-              <div class="service-label">Maintenance</div>
+              <div class="workspace-card-copy"><div class="service-label">Maintenance</div><p>Review and respond to service requests</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
             </div>
-            <div class="service-card" onclick="showVisitorLogPage()">
+            <div class="service-card" role="button" tabindex="0" onclick="showVisitorLogPage()">
               <div class="service-icon"><i data-lucide="door-open" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i></div>
-              <div class="service-label">Visitor Log</div>
+              <div class="workspace-card-copy"><div class="service-label">Visitor Log</div><p>Review entry requests and visitor history</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
             </div>
-            <div class="service-card" onclick="showPaymentsPage()">
+            <div class="service-card" role="button" tabindex="0" onclick="showPaymentsPage()">
               <div class="service-icon"><i data-lucide="credit-card" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i></div>
-              <div class="service-label">Payments</div>
+              <div class="workspace-card-copy"><div class="service-label">Payments</div><p>Issue bills and track collections</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
             </div>
-            <div class="service-card" onclick="showResidentsChatPage()">
+            <div class="service-card" role="button" tabindex="0" onclick="showResidentsChatPage()">
               <div class="service-icon"><i data-lucide="message-square" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i></div>
-              <div class="service-label">Residents Chat</div>
+              <div class="workspace-card-copy"><div class="service-label">Residents Chat</div><p>Open your society conversations</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
             </div>
           </div>
         </div>

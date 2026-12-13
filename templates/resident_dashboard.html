@@ -14,15 +14,18 @@
     <link rel="stylesheet" href="/static/dashboard-interactions.css">
     <script src="/static/dashboard-interactions.js" defer></script>
     <link rel="icon" href="/static/urvoic-mark.png">
+    <link rel="stylesheet" href="/static/workspace.css">
+    <script src="/static/workspace.js" defer></script>
 </head>
-<body class="urvoic-dashboard">
+<body class="urvoic-dashboard workspace workspace--resident">
 <script>
     window.currentUserId = {{ current_user_id|tojson }};
 </script>
 
 <div id="toastContainer" class="toast-container"></div>
 
-<nav class="sidebar-nav" id="sidebar-nav">
+<nav class="sidebar-nav" id="sidebar-nav" aria-label="Workspace navigation">
+    <div class="workspace-brand"><img src="/static/urvoic-mark.png" alt="" width="38" height="38"><span>Urvoic<small>Resident</small></span></div>
     <div class="sidebar-profile">
         <div class="profile-pic-placeholder">{{ user.full_name[0].upper() }}</div>
         <h4 class="profile-name">{{ user.full_name }}</h4>
@@ -30,9 +33,17 @@
         <a onclick="showMyProfilePage()" class="btn-sidebar btn-view-profile">View Profile</a>
     </div>
     <div class="sidebar-links">
-        <a onclick="navigateToRecentActivities()" class="btn-sidebar btn-past-activities">Recent Activities</a>
-        <a onclick="showPastActivitiesPage()" class="btn-sidebar btn-recent-activities">Past Activities</a>
-        <a onclick="navigateToInfo('contact')" class="btn-sidebar btn-support">Support</a>
+        <button type="button" class="btn-sidebar" onclick="showDashboardPage()" data-workspace-view="resident-dashboard-view"><i data-lucide="layout-dashboard" aria-hidden="true"></i><span>Home</span></button>
+        <button type="button" class="btn-sidebar" onclick="showAnnouncementPage()" data-workspace-view="announcement-view" data-announcement-trigger><i data-lucide="megaphone" aria-hidden="true"></i><span>Announcements</span><span class="announcement-dot" aria-hidden="true" hidden></span></button>
+        <button type="button" class="btn-sidebar" onclick="showVisitorLogPage()" data-workspace-view="visitor-log-view"><i data-lucide="door-open" aria-hidden="true"></i><span>Visitor log</span></button>
+        <button type="button" class="btn-sidebar" onclick="showPaymentsPage()" data-workspace-view="payments-view"><i data-lucide="wallet" aria-hidden="true"></i><span>Payments & bills</span></button>
+        <button type="button" class="btn-sidebar" onclick="showMaintenancePage()" data-workspace-view="maintenance-view"><i data-lucide="wrench" aria-hidden="true"></i><span>Maintenance</span></button>
+        <button type="button" class="btn-sidebar" onclick="showServiceProvidersPage()" data-workspace-view="service-providers-view"><i data-lucide="briefcase-business" aria-hidden="true"></i><span>Service providers</span></button>
+        <button type="button" class="btn-sidebar" onclick="showReviewPage()" data-workspace-view="review-view"><i data-lucide="star" aria-hidden="true"></i><span>Reviews</span></button>
+        <button type="button" class="btn-sidebar" onclick="showResidentsChatPage()" data-workspace-view="residents-chat-view"><i data-lucide="messages-square" aria-hidden="true"></i><span>Residents chat</span></button>
+        <button type="button" class="btn-sidebar btn-past-activities" onclick="navigateToRecentActivities()"><i data-lucide="activity" aria-hidden="true"></i><span>Recent Activities</span></button>
+        <button type="button" class="btn-sidebar btn-recent-activities" onclick="showPastActivitiesPage()"><i data-lucide="history" aria-hidden="true"></i><span>Past Activities</span></button>
+        <button type="button" class="btn-sidebar btn-support" onclick="navigateToInfo('contact')"><i data-lucide="life-buoy" aria-hidden="true"></i><span>Support</span></button>
     </div>
     <div class="sidebar-footer">
         <a href="#" class="btn-sidebar btn-logout">
@@ -69,6 +80,7 @@
         <img src="/static/urvoic-mark.png" alt="Urvoic Logo" class="brand-image" />
         <span class="brand-name">Urvoic</span>
       </a>
+      <span class="workspace-location"><i data-lucide="building-2" aria-hidden="true"></i>{{ user.society_name or "Business workspace" }}</span>
       <div class="header-actions">
         <button class="icon-btn" aria-label="Search" onclick="focusSearch()"> <i data-lucide="search"></i> </button>
         <button class="icon-btn" aria-label="Announcements" data-announcement-trigger onclick="showAnnouncementPage()"> <i data-lucide="megaphone"></i><span class="announcement-dot" hidden aria-hidden="true"></span> </button>
@@ -84,8 +96,11 @@
   <div id="resident-dashboard-view" class="view-section active-view">
       <main class="hero">
         <div class="hero-inner">
-          <h1 class="hero-title">{{ user.society_name }}</h1>
-          <p class="hero-sub">Welcome back {{ user.full_name }}!</p>
+          <div class="workspace-welcome">
+            <p class="workspace-eyebrow">Community home</p>
+            <h1 class="hero-title">{{ user.society_name }}</h1>
+            <p class="hero-sub">Welcome back, {{ user.full_name }}.</p>
+          </div>
           <div class="search-row">
             <input id="heroSearchInput" class="search-input" placeholder="Search for a service..." aria-label="Search for a service" />
             <button class="search-btn" aria-label="search-button" onclick="handleSearch()">
@@ -97,31 +112,31 @@
 
       <section class="services-section">
         <div class="container">
-          <h3 class="section-title">Society is in your hands now!</h3>
+          <h3 class="section-title">Society services</h3>
           <div class="services-grid">
-            <div class="service-card" onclick="showMaintenancePage()">
+            <div class="service-card" role="button" tabindex="0" onclick="showMaintenancePage()">
               <div class="service-icon"><i data-lucide="wrench" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i></div>
-              <div class="service-label">Maintenance Request</div>
+              <div class="workspace-card-copy"><div class="service-label">Maintenance Request</div><p>Raise a request and follow its progress</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
             </div>
-            <div class="service-card" onclick="showReviewPage()">
+            <div class="service-card" role="button" tabindex="0" onclick="showReviewPage()">
               <div class="service-icon"><i data-lucide="star" width="36" height="36" fill="#0b2f3a" stroke="#0b2f3a" stroke-width="1.5"></i></div>
-              <div class="service-label">Reviews</div>
+              <div class="workspace-card-copy"><div class="service-label">Reviews</div><p>Read and manage reviews</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
             </div>
-            <div class="service-card" onclick="showVisitorLogPage()">
+            <div class="service-card" role="button" tabindex="0" onclick="showVisitorLogPage()">
               <div class="service-icon"><i data-lucide="door-open" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i></div>
-              <div class="service-label">Visitor Log</div>
+              <div class="workspace-card-copy"><div class="service-label">Visitor Log</div><p>Review entry requests and visitor history</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
             </div>
-            <div class="service-card" onclick="showPaymentsPage()">
+            <div class="service-card" role="button" tabindex="0" onclick="showPaymentsPage()">
               <div class="service-icon"><i data-lucide="credit-card" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i></div>
-              <div class="service-label">Payments & Bills</div>
+              <div class="workspace-card-copy"><div class="service-label">Payments & Bills</div><p>Check outstanding dues and receipts</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
             </div>
-            <div class="service-card" onclick="showServiceProvidersPage()">
+            <div class="service-card" role="button" tabindex="0" onclick="showServiceProvidersPage()">
               <div class="service-icon"><i data-lucide="briefcase" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i></div>
-              <div class="service-label">Service Providers</div>
+              <div class="workspace-card-copy"><div class="service-label">Service Providers</div><p>Find services available in your society</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
             </div>
-            <div class="service-card" onclick="showResidentsChatPage()">
+            <div class="service-card" role="button" tabindex="0" onclick="showResidentsChatPage()">
               <div class="service-icon"><i data-lucide="message-square" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i></div>
-              <div class="service-label">Residents Chat</div>
+              <div class="workspace-card-copy"><div class="service-label">Residents Chat</div><p>Open your society conversations</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
             </div>
           </div>
         </div>

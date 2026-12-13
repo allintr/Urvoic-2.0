@@ -249,15 +249,16 @@
     }
 
     function createAnnouncementFeed() {
-        const trigger = document.querySelector('[data-announcement-trigger]');
+        const triggers = document.querySelectorAll('[data-announcement-trigger]');
         const feed = document.querySelector('[data-announcement-feed]');
-        if (!trigger || !feed) return;
-        const dot = trigger.querySelector('.announcement-dot');
+        if (!triggers.length || !feed) return;
         let revision = 0;
 
         function setCount(count) {
-            dot.hidden = !count;
-            trigger.setAttribute('aria-label', count ? 'Announcements, ' + count + ' unread' : 'Announcements');
+            for (const trigger of triggers) {
+                trigger.querySelector('.announcement-dot').hidden = !count;
+                trigger.setAttribute('aria-label', count ? 'Announcements, ' + count + ' unread' : 'Announcements');
+            }
         }
 
         async function requestAnnouncement(path, options) {

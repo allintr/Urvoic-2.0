@@ -15,15 +15,18 @@
     <link rel="stylesheet" href="/static/dashboard-interactions.css">
     <script src="/static/dashboard-interactions.js" defer></script>
     <link rel="icon" href="/static/urvoic-mark.png">
+    <link rel="stylesheet" href="/static/workspace.css">
+    <script src="/static/workspace.js" defer></script>
 </head>
-<body class="urvoic-dashboard">
+<body class="urvoic-dashboard workspace workspace--guard">
 <script>
     window.currentUserId = {{ current_user_id|tojson }};
 </script>
 
 <div id="toastContainer" class="toast-container"></div>
 
-<nav class="sidebar-nav" id="sidebar-nav">
+<nav class="sidebar-nav" id="sidebar-nav" aria-label="Workspace navigation">
+    <div class="workspace-brand"><img src="/static/urvoic-mark.png" alt="" width="38" height="38"><span>Urvoic<small>Security guard</small></span></div>
     <div class="sidebar-profile">
         <div class="profile-pic-placeholder" style="background-color: var(--blue);">{{ user.full_name[0].upper() }}</div>
         <h4 class="profile-name">{{ user.full_name }}</h4>
@@ -31,11 +34,12 @@
         <a onclick="showMyProfilePage()" class="btn-sidebar btn-view-profile">View Profile</a>
     </div>
     <div class="sidebar-links">
-        <a onclick="showGuardDashboardPage()" class="btn-sidebar">Dashboard</a>
-        <a onclick="showVisitorLogPage()" class="btn-sidebar">Visitor Log</a>
-        <a onclick="showGateStatusPage()" class="btn-sidebar">Gate Status</a>
-        <a onclick="showShiftReportPage()" class="btn-sidebar">Shift Report</a>
-        <a onclick="showResidentsPage()" class="btn-sidebar">Residents</a>
+        <button type="button" class="btn-sidebar" onclick="showGuardDashboardPage()" data-workspace-view="guard-dashboard-view"><i data-lucide="layout-dashboard" aria-hidden="true"></i><span>Home</span></button>
+        <button type="button" class="btn-sidebar" onclick="showVisitorLogPage()" data-workspace-view="visitor-log-view"><i data-lucide="door-open" aria-hidden="true"></i><span>Visitor log</span></button>
+        <button type="button" class="btn-sidebar" onclick="showGateStatusPage()" data-workspace-view="gate-status-view"><i data-lucide="shield-check" aria-hidden="true"></i><span>Gate status</span></button>
+        <button type="button" class="btn-sidebar" onclick="showResidentsPage()" data-workspace-view="residents-view"><i data-lucide="book-user" aria-hidden="true"></i><span>Resident directory</span></button>
+        <button type="button" class="btn-sidebar" onclick="showShiftReportPage()" data-workspace-view="shift-report-view"><i data-lucide="clipboard-list" aria-hidden="true"></i><span>Shift report</span></button>
+        <button type="button" class="btn-sidebar" onclick="showGuardAnnouncements()" data-workspace-view="announcement-view" data-announcement-trigger><i data-lucide="megaphone" aria-hidden="true"></i><span>Announcements</span><span class="announcement-dot" aria-hidden="true" hidden></span></button>
     </div>
     <div class="sidebar-footer">
         <a href="#" class="btn-sidebar btn-logout">
@@ -70,6 +74,7 @@
         <img src="/static/urvoic-mark.png" alt="Urvoic Logo" class="brand-image" />
         <span class="brand-name">Urvoic</span>
       </a>
+      <span class="workspace-location"><i data-lucide="building-2" aria-hidden="true"></i>{{ user.society_name or "Business workspace" }}</span>
       <div class="header-actions">
         <button type="button" class="icon-btn" aria-label="Announcements" data-announcement-trigger onclick="showGuardAnnouncements()">
             <i data-lucide="megaphone"></i><span class="announcement-dot" hidden aria-hidden="true"></span>
@@ -87,8 +92,11 @@
   <div id="guard-dashboard-view" class="view-section active-view">
       <main class="hero">
         <div class="hero-inner">
-          <h1 class="hero-title">{{ user.society_name }}</h1>
-          <p class="hero-sub">Welcome back {{ user.full_name }}!</p> 
+          <div class="workspace-welcome">
+            <p class="workspace-eyebrow">Gate overview</p>
+            <h1 class="hero-title">{{ user.society_name }}</h1>
+            <p class="hero-sub">Welcome back, {{ user.full_name }}.</p>
+          </div>
           <div class="search-row">
             <input id="heroSearchInput" class="search-input" placeholder="Search Visitors, Residents, Reports..." aria-label="Search" />
             <button class="search-btn" aria-label="search-button" onclick="handleSearch()">
@@ -103,32 +111,32 @@
           <h3 class="section-title">Gate operations</h3>
           <div class="services-grid">
             
-            <div class="service-card" onclick="showVisitorLogPage()">
+            <div class="service-card" role="button" tabindex="0" onclick="showVisitorLogPage()">
               <div class="service-icon">
                 <i data-lucide="door-open" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i>
               </div>
-              <div class="service-label">Visitor Log</div>
+              <div class="workspace-card-copy"><div class="service-label">Visitor Log</div><p>Review entry requests and visitor history</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
             </div>
             
-            <div class="service-card" onclick="showGateStatusPage()">
+            <div class="service-card" role="button" tabindex="0" onclick="showGateStatusPage()">
               <div class="service-icon">
                 <i data-lucide="shield-check" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i>
               </div>
-              <div class="service-label">Gate status</div>
+              <div class="workspace-card-copy"><div class="service-label">Gate status</div><p>Manage gates and check expected arrivals</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
             </div>
     
-            <div class="service-card" onclick="showShiftReportPage()">
+            <div class="service-card" role="button" tabindex="0" onclick="showShiftReportPage()">
               <div class="service-icon">
                 <i data-lucide="clipboard-list" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i>
               </div>
-              <div class="service-label">Shift Report</div>
+              <div class="workspace-card-copy"><div class="service-label">Shift Report</div><p>Submit and review shift reports</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
             </div>
             
-            <div class="service-card" onclick="showResidentsPage()">
+            <div class="service-card" role="button" tabindex="0" onclick="showResidentsPage()">
               <div class="service-icon">
                 <i data-lucide="book-user" width="36" height="36" stroke="#0b2f3a" stroke-width="1.5"></i>
               </div>
-              <div class="service-label">Residents</div>
+              <div class="workspace-card-copy"><div class="service-label">Residents</div><p>Find flats and resident contact details</p></div><i class="workspace-card-arrow" data-lucide="arrow-up-right" aria-hidden="true"></i>
             </div>
             
           </div>
