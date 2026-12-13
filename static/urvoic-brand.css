@@ -1,33 +1,19 @@
-/* The approved artwork is stored intact. This frame trims only the ivory margins. */
+/* Background-free contours of the approved Urvoic wordmark. */
 .urvoic-wordmark {
     display: inline-block;
-    position: relative;
     flex: none;
     width: var(--urvoic-wordmark-width, 110px);
-    aspect-ratio: 3.46;
-    overflow: hidden;
-    border-radius: 6px;
-    vertical-align: middle;
-    background: #fbf4e3;
-}
-.urvoic-wordmark img {
-    position: absolute;
-    display: block;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    width: 120.5%;
-    max-width: none;
+    max-width: 100%;
     height: auto;
-    border-radius: 0;
-    object-fit: initial;
+    vertical-align: middle;
+    color: #162f26;
 }
 .header-inner .urvoic-wordmark { --urvoic-wordmark-width: clamp(90px, 11vw, 123px); }
 .workspace-brand .urvoic-wordmark { --urvoic-wordmark-width: 102px; }
 .workspace .workspace-brand { gap: 8px; }
 .workspace-brand .workspace-brand-role { margin: 0; font-size: .72rem; line-height: 1.25; }
-.urv-footer__wordmark .urvoic-wordmark { --urvoic-wordmark-width: 128px; }
-.platform-header .urvoic-wordmark img { width: 120.5%; height: auto; }
+.urv-footer__wordmark .urvoic-wordmark { width: 128px; height: auto; stroke: none; }
+:is(.workspace-brand, .urv-footer__wordmark, .platform-header) .urvoic-wordmark { color: #f4faf7; }
 @media (max-width: 365px) {
     .header-inner .urvoic-wordmark { --urvoic-wordmark-width: 86px; }
 }
