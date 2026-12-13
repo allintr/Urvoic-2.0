@@ -13,12 +13,12 @@
     <script src="/static/urvoic-chat.js?v=1" defer></script>
     <link rel="stylesheet" href="/static/urvoic-dialog.css?v=1">
     <script src="/static/urvoic-dialog.js?v=1" defer></script>
-    <script src="/static/resident_dashboard.js?v=admin-promotion-1" defer></script>
+    <script src="/static/resident_dashboard.js?v=payments-layout-1" defer></script>
     <link rel="stylesheet" href="/static/dashboard-interactions.css?v=notice-layout-1">
-    <script src="/static/dashboard-interactions.js?v=role-change-1" defer></script>
+    <script src="/static/dashboard-interactions.js?v=visitor-host-1" defer></script>
     <link rel="icon" href="/static/urvoic-mark.png">
     <link rel="stylesheet" href="/static/workspace.css">
-    <link rel="stylesheet" href="/static/resident-workspace.css?v=1">
+    <link rel="stylesheet" href="/static/resident-workspace.css?v=payments-layout-1">
     <link rel="stylesheet" href="/static/authenticated-workspace.css?v=1">
     <script src="/static/workspace.js?v=2" defer></script>
     <link rel="stylesheet" href="/static/urvoic-chat.css?v=1">
@@ -350,19 +350,24 @@
               </div>
               
               <div class="resident-view-grid resident-bill-grid">
-              <section class="resident-view-panel" id="pending-dues-section">
-                  <h2 class="feed-title">Pending Dues</h2>
-                  <div id="pending-dues-list" style="margin-bottom: 24px;">
-                      <p style="text-align:center; color:var(--muted); padding:20px;">No pending dues at this time.</p>
-                  </div>
-              </section>
-              <section class="resident-view-panel">
-              <h2 class="feed-title">Payment History</h2>
-              
-              <div class="item-grid" id="payment-history-list">
-                  <p style="text-align:center;color:#999;padding:20px;">No payment history available</p>
-              </div>
-              </section>
+                  <section class="resident-view-panel" id="pending-dues-section" aria-labelledby="pending-dues-title">
+                      <div class="resident-payment-section-title">
+                          <h2 id="pending-dues-title">Pending dues</h2>
+                          <span class="resident-payment-count" id="pending-dues-count" hidden></span>
+                      </div>
+                      <div class="resident-payment-list" id="pending-dues-list" aria-live="polite">
+                          <p class="resident-empty">Loading pending dues…</p>
+                      </div>
+                  </section>
+                  <section class="resident-view-panel" aria-labelledby="payment-history-title">
+                      <div class="resident-payment-section-title">
+                          <h2 id="payment-history-title">Payment history</h2>
+                          <span class="resident-payment-count" id="payment-history-count" hidden></span>
+                      </div>
+                      <div class="resident-payment-list" id="payment-history-list" aria-live="polite">
+                          <p class="resident-empty">Loading payment history…</p>
+                      </div>
+                  </section>
               </div>
           </div>
       </main>

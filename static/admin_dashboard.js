@@ -1007,8 +1007,8 @@ function displayAnnouncements(announcements) {
                 <div class="announcement-header">
                     <h4>${escapeHtml(a.title)}</h4>
                     <div class="announcement-actions">
-                        <button class="icon-btn-sm" onclick="editAnnouncement(${Number(a.id)})"><i data-lucide="pencil"></i></button>
-                        <button class="icon-btn-sm" onclick="deleteAnnouncement(${Number(a.id)})"><i data-lucide="trash-2"></i></button>
+                        <button type="button" class="admin-icon-action" aria-label="Edit announcement" title="Edit announcement" onclick="editAnnouncement(${Number(a.id)})"><i data-lucide="pencil"></i></button>
+                        <button type="button" class="admin-icon-action admin-icon-action--danger" aria-label="Delete announcement" title="Delete announcement" onclick="deleteAnnouncement(${Number(a.id)})"><i data-lucide="trash-2"></i></button>
                     </div>
                 </div>
                 <p class="announcement-content">${escapeHtml(a.content)}</p>
@@ -1203,7 +1203,7 @@ function displayMaintenanceRequests(requests) {
                     </td>
                     <td>
                         <div class="actions-menu">
-                            <button class="icon-btn-delete" onclick="deleteRequest(${Number(r.id)})"><i data-lucide="trash-2"></i></button>
+                            <button type="button" class="admin-icon-action admin-icon-action--danger" aria-label="Delete maintenance request" title="Delete maintenance request" onclick="deleteRequest(${Number(r.id)})"><i data-lucide="trash-2"></i></button>
                         </div>
                     </td>
                 </tr>
@@ -1400,8 +1400,9 @@ function displayPendingVisitors(visitors) {
                 </div>
             </div>
             <div class="visitor-actions" style="display:flex; gap:8px;">
+                ${v.resident_approval_required ? '<span class="request-status status-pending">Waiting for resident</span>' : `
                 <button class="btn-approve" onclick="approveVisitor(${Number(v.id)})" style="padding:8px 12px; background:var(--brand); color:white; border:none; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:4px;"><i data-lucide="check" style="width:16px; height:16px;"></i> Approve</button>
-                <button class="btn-reject" onclick="denyVisitor(${Number(v.id)})" style="padding:8px 12px; background:#dc3545; color:white; border:none; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:4px;"><i data-lucide="x" style="width:16px; height:16px;"></i> Deny</button>
+                <button class="btn-reject" onclick="denyVisitor(${Number(v.id)})" style="padding:8px 12px; background:#dc3545; color:white; border:none; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:4px;"><i data-lucide="x" style="width:16px; height:16px;"></i> Deny</button>`}
             </div>
         </div>
     `;}).join('');

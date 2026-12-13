@@ -42,8 +42,35 @@
 .workspace--resident .resident-empty { margin: 0; padding: 20px; color: #526861; background: #f8fbf9; border: 1px dashed #cbded3; border-radius: 9px; text-align: center; font-size: .88rem; }
 .workspace--resident .chat-list-item { width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
 .workspace--resident .btn-send { font: inherit; font-weight: 650; min-width: 65px; gap: 6px; }
-.workspace--resident .payment-card { min-width: 0; display: flex; flex-wrap: wrap; gap: 10px 14px; border: 1px solid #d6e4db; border-radius: 10px; }
-.workspace--resident .payment-card .payment-info { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.resident-payment-section-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.resident-payment-section-title h2 { margin: 0; font-size: clamp(1.05rem, 2vw, 1.25rem); line-height: 1.3; }
+.resident-payment-count { min-inline-size: 26px; padding: 3px 7px; border-radius: 999px; text-align: center; background: #eaf3ee; color: #2f5c4d; font-size: .78rem; font-weight: 650; }
+.resident-payment-list { display: grid; gap: 12px; }
+.workspace--resident .resident-payment-card { display: grid; gap: 9px; min-width: 0; padding: 14px; border: 1px solid #d8e6de; border-radius: 12px; background: #fbfdfc; }
+.resident-payment-eyebrow, .resident-payment-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 9px 12px; flex-wrap: wrap; }
+.resident-payment-reference { color: #50685d; font-size: .76rem; font-weight: 650; }
+.resident-payment-title { flex: 1 1 9rem; margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: 1rem; color: #15392e; }
+.resident-payment-amount { color: #124635; font-size: clamp(1.1rem, 3vw, 1.35rem); letter-spacing: -.025em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.resident-payment-badge { border-radius: 999px; padding: 3px 8px; color: #41584e; background: #e8efeb; font-size: .72rem; font-weight: 700; }
+.resident-payment-badge[data-tone="due"] { background: #fff0ce; color: #754508; }
+.resident-payment-badge[data-tone="paid"] { background: #e0f3e8; color: #145d3a; }
+.resident-payment-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; color: #4e665c; font-size: .83rem; overflow-wrap: anywhere; }
+.resident-payment-date { display: inline-flex; gap: 4px; align-items: center; }
+.resident-payment-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; border-top: 1px solid #e3ede7; padding-top: 7px; }
+.resident-payment-actions svg, .resident-payment-date svg { width: 15px; height: 15px; flex: none; }
+.workspace--resident .resident-payment-attachment, .workspace--resident .resident-payment-pay {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 42px; padding: 7px 10px; border-radius: 8px; font-size: .84rem; font-weight: 650; line-height: 1.25;
+}
+.workspace--resident .resident-payment-attachment { color: #165b45; text-decoration: none; }
+.workspace--resident .resident-payment-attachment:hover { color: #104735; background: #e8f3ed; }
+.workspace--resident .resident-payment-pay { margin-inline-start: auto; }
+.resident-payment-unavailable { padding: 5px 0; margin-inline-start: auto; color: #53695f; font-size: .78rem; }
+@media (max-width: 370px) {
+    .resident-payment-heading { gap: 5px 10px; }
+    .resident-payment-title { flex-basis: 100%; }
+    .resident-payment-unavailable { margin-inline-start: 0; }
+}
 .resident-view-grid { display: grid; grid-template-columns: minmax(275px, .87fr) minmax(0,1.13fr); gap: 14px; align-items: start; }
 .resident-view-grid.resident-bill-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .workspace--resident .resident-view-panel { margin: 0; padding: clamp(13px,2vw,22px); min-width: 0; background: white; border: 1px solid #d6e4db; border-radius: 13px; color: #18312a; }

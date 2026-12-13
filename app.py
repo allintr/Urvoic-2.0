@@ -190,7 +190,9 @@ def can_view_visitor(visitor):
     if not visitor or not visitor.society_name or visitor.society_name != current_user.society_name:
         return False
     return (current_user.role == 'admin' or is_guard_user(current_user)
-            or (is_household_user(current_user) and visitor.flat_number == current_user.flat_number))
+            or (is_household_user(current_user)
+                and (visitor.flat_number or '').strip().upper() == (current_user.flat_number or '').strip().upper()
+                and (visitor.guard_id is None or visitor.is_pre_approved or visitor.resident_id == current_user.id)))
 
 
 def can_enter_visitor(visitor):
@@ -1951,7 +1953,7 @@ def get_residents_for_guard():
         User.flat_number, User.full_name
     ).all()
     return jsonify({'success': True, 'residents': [
-        {'id': user.id, 'full_name': user.full_name, 'flat_number': user.flat_number, 'phone': user.phone}
+        {'id': user.id, 'full_name': user.full_name, 'flat_number': user.flat_number, 'phone': user.phone, 'role': user.role}
         for user in residents
     ]})
 
@@ -2125,129 +2127,100 @@ def mark_all_notifications_read():
     return jsonify({'success': True})
 
 
+def visitor_hosts(society_name, flat_number):
+    return User.query.filter(
+        User.society_name == society_name, User.user_type == 'resident', User.role == 'resident',
+        User.is_approved.is_(True), func.upper(func.trim(User.flat_number)) == flat_number
+    )
+
+
+def queue_visitor_permission(visitor, host):
+    notice = Notification.query.filter_by(
+        user_id=host.id, notification_type='visitor_permission', related_id=visitor.id
+    ).first()
+    if not notice:
+        db.session.add(Notification(
+            user_id=host.id, title='Visitor permission request',
+            message=f'{visitor.visitor_name} is at the gate for Flat {visitor.flat_number}.',
+            notification_type='visitor_permission', society_name=visitor.society_name, related_id=visitor.id
+        ))
+
+
+def notify_visitor_host(visitor):
+    socketio.emit('new_visitor_pending', {
+        'visitor_id': visitor.id, 'visitor_name': visitor.visitor_name,
+        'purpose': visitor.purpose, 'flat_number': visitor.flat_number, 'guard_name': visitor.guard_name
+    }, room=f'user_{visitor.resident_id}')
+
+
 @app.route('/api/visitor-log', methods=['POST'])
 @login_required
 def create_visitor_log():
-    if current_user.role != 'guard':
+    if not is_guard_user(current_user):
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
-    
-    data = request.get_json()
-    
-    # --- FIX: Robust Matching ---
-    target_flat = data['flat_number'].strip().upper()
-    
-    # Find ALL residents using case-insensitive search
-    residents = User.query.filter(
-        func.upper(User.flat_number) == target_flat.upper(),
-        User.society_name == current_user.society_name,
-        User.role.in_(['resident', 'admin']),
-        User.is_approved.is_(True)
-    ).all()
-    
-    # Link to first resident found (for DB record)
-    primary_resident_id = residents[0].id if residents else None
-    
+    data = request.get_json(silent=True) or {}
+    name, phone, flat = (data.get(key) for key in ('visitor_name', 'visitor_phone', 'flat_number'))
+    if not all(isinstance(value, str) and value.strip() for value in (name, phone, flat)):
+        return jsonify({'success': False, 'message': 'Enter the visitor name, phone number and flat'}), 400
+    flat = flat.strip().upper()
+    host_id = data.get('resident_id')
+    candidates = visitor_hosts(current_user.society_name, flat)
+    if host_id is not None:
+        if type(host_id) is not int or host_id <= 0:
+            return jsonify({'success': False, 'message': 'Select a valid resident'}), 400
+        host = candidates.filter(User.id == host_id).first()
+    else:
+        matches = candidates.limit(2).all()
+        if len(matches) > 1:
+            return jsonify({'success': False, 'message': 'Select which resident should approve this visitor'}), 409
+        host = matches[0] if matches else None
+    if not host:
+        return jsonify({'success': False, 'message': 'No matching approved resident for this flat'}), 404
+
     visitor = VisitorLog(
-        visitor_name=data['visitor_name'],
-        visitor_phone=data['visitor_phone'],
-        visitor_id_type=data.get('visitor_id_type'),
-        visitor_id_number=data.get('visitor_id_number'),
-        purpose=data.get('purpose'),
-        flat_number=target_flat,
-        society_name=current_user.society_name,
-        guard_id=current_user.id,
-        guard_name=current_user.full_name,
-        resident_id=primary_resident_id,
+        visitor_name=name.strip(), visitor_phone=phone.strip(),
+        visitor_id_type=data.get('visitor_id_type'), visitor_id_number=data.get('visitor_id_number'),
+        purpose=data.get('purpose'), flat_number=flat, society_name=current_user.society_name,
+        guard_id=current_user.id, guard_name=current_user.full_name, resident_id=host.id,
         is_pre_approved_service=data.get('is_pre_approved_service', False),
         service_provider_name=data.get('service_provider_name'),
-        status='created',
-        permission_status='pending',
-        entry_time=None
+        status='permission_requested', permission_status='pending', entry_time=None
     )
-    
     db.session.add(visitor)
-    db.session.commit()
-    
-    log_activity('Visitor Entry', f"Guard logged visitor {data['visitor_name']} for flat {target_flat}", current_user)
-    
-    # --- FIX: Notify ALL residents found ---
-    if residents:
-        for resident in residents:
-            create_notification(
-                user_id=resident.id,
-                title='Visitor Permission Request',
-                message=f"Visitor {data['visitor_name']} ({data.get('purpose', 'Guest')}) is at the gate. Guard: {current_user.full_name}",
-                notification_type='visitor_permission',
-                society_name=current_user.society_name,
-                related_id=visitor.id
-            )
-            # Send Real-Time Alert
-            socketio.emit('new_visitor_pending', {
-                'visitor_id': visitor.id,
-                'visitor_name': visitor.visitor_name,
-                'visitor_phone': visitor.visitor_phone,
-                'purpose': visitor.purpose,
-                'flat_number': visitor.flat_number,
-                'guard_name': visitor.guard_name
-            }, room=f"user_{resident.id}")
-            
-    return jsonify({'success': True, 'message': 'Visitor entry created', 'visitor_id': visitor.id})
+    db.session.flush()
+    queue_visitor_permission(visitor, host)
+    log_activity('Visitor Entry', f'Guard logged visitor {visitor.visitor_name} for flat {flat}', current_user)
+    notify_visitor_host(visitor)
+    return jsonify({'success': True, 'message': 'Permission request sent to the selected resident', 'visitor_id': visitor.id})
 
 
 @app.route('/api/visitor-log/<int:visitor_id>/ask-permission', methods=['POST'])
 @login_required
 def ask_visitor_permission(visitor_id):
-    if current_user.role != 'guard':
-        return jsonify({
-            'success': False,
-            'message': 'Unauthorized'
-        }), 403
-    
-    visitor = VisitorLog.query.get(visitor_id)
-    
-    if not visitor or visitor.society_name != current_user.society_name:
-        return jsonify({
-            'success': False,
-            'message': 'Visitor not found'
-        }), 404
-    
-    if visitor.status not in ('created', 'pending', 'permission_requested'):
+    if not is_guard_user(current_user):
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+
+    visitor = db.session.get(VisitorLog, visitor_id, with_for_update=True)
+    if not can_view_visitor(visitor):
+        return jsonify({'success': False, 'message': 'Visitor not found'}), 404
+    if visitor.is_pre_approved or visitor.status not in ('created', 'pending', 'permission_requested'):
         return jsonify({'success': False, 'message': 'Visitor already has an entry decision'}), 409
+
+    candidates = visitor_hosts(visitor.society_name, visitor.flat_number.strip().upper())
+    if visitor.resident_id is not None:
+        host = candidates.filter(User.id == visitor.resident_id).first()
+    else:
+        matches = candidates.limit(2).all()
+        host = matches[0] if len(matches) == 1 else None
+    if not host:
+        return jsonify({'success': False, 'message': 'No eligible resident is assigned. Register the visitor with the correct resident.'}), 409
+    visitor.resident_id = host.id
     visitor.permission_status = 'pending'
     visitor.status = 'permission_requested'
-    db.session.commit()
-    
-    resident = User.query.filter_by(
-        flat_number=visitor.flat_number,
-        society_name=visitor.society_name,
-        is_approved=True
-    ).filter(User.role.in_(['resident', 'admin'])).first()
-    
-    if resident:
-        create_notification(
-            user_id=resident.id,
-            title='Visitor Permission Request',
-            message=f"Visitor {visitor.visitor_name} ({visitor.purpose or 'Guest'}) is at the gate requesting entry to Flat {visitor.flat_number}. Guard: {current_user.full_name}",
-            notification_type='visitor_permission',
-            society_name=current_user.society_name,
-            related_id=visitor.id
-        )
-        
-        socketio.emit('new_visitor_pending', {
-            'visitor_id': visitor.id,
-            'visitor_name': visitor.visitor_name,
-            'visitor_phone': visitor.visitor_phone,
-            'purpose': visitor.purpose,
-            'flat_number': visitor.flat_number,
-            'guard_name': visitor.guard_name
-        }, room=f"user_{resident.id}")
-    
-    log_activity('Permission Request', f"Guard requested permission for visitor {visitor.visitor_name}", current_user)
-    
-    return jsonify({
-        'success': True,
-        'message': 'Permission request sent to resident'
-    })
+    queue_visitor_permission(visitor, host)
+    log_activity('Permission Request', f'Guard requested permission for visitor {visitor.visitor_name}', current_user)
+    notify_visitor_host(visitor)
+    return jsonify({'success': True, 'message': 'Permission request sent to the selected resident'})
 
 
 @app.route('/api/visitor-log', methods=['GET'])
@@ -2258,9 +2231,11 @@ def get_visitor_logs():
     if current_user.role == 'admin' or is_guard_user(current_user):
         query = query.filter_by(society_name=current_user.society_name)
     elif is_household_user(current_user):
-        query = query.filter_by(
-            society_name=current_user.society_name,
-            flat_number=current_user.flat_number
+        query = query.filter(
+            VisitorLog.society_name == current_user.society_name,
+            func.upper(func.trim(VisitorLog.flat_number)) == (current_user.flat_number or '').strip().upper(),
+            db.or_(VisitorLog.guard_id.is_(None), VisitorLog.is_pre_approved.is_(True),
+                   VisitorLog.resident_id == current_user.id)
         )
     else:
         return jsonify({
@@ -2307,24 +2282,21 @@ def get_visitor_logs():
 @app.route('/api/visitor-log/<int:visitor_id>/permission', methods=['POST'])
 @login_required
 def respond_visitor_permission(visitor_id):
+    data = request.get_json(silent=True) or {}
+    return decide_visitor_permission(visitor_id, data.get('action'))
+
+
+def decide_visitor_permission(visitor_id, action):
     if not is_household_user(current_user):
-        return jsonify({
-            'success': False,
-            'message': 'Unauthorized'
-        }), 403
-    
-    data = request.get_json()
-    visitor = VisitorLog.query.get(visitor_id)
-    
-    if not can_view_visitor(visitor) or visitor.flat_number != current_user.flat_number:
-        return jsonify({
-            'success': False,
-            'message': 'Visitor not found'
-        }), 404
-    
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    visitor = db.session.get(VisitorLog, visitor_id, with_for_update=True)
+    if (not can_view_visitor(visitor) or visitor.resident_id != current_user.id
+            or (visitor.flat_number or '').strip().upper() != (current_user.flat_number or '').strip().upper()
+            or (visitor.guard_id is not None and current_user.role != 'resident')):
+        return jsonify({'success': False, 'message': 'Visitor not found'}), 404
+
     if visitor.is_pre_approved or visitor.permission_status != 'pending':
         return jsonify({'success': False, 'message': 'This arrival has already been reviewed'}), 409
-    action = data.get('action')
     if action == 'allow':
         visitor.permission_status = 'allowed'
         visitor.status = 'allowed'
@@ -2339,17 +2311,17 @@ def respond_visitor_permission(visitor_id):
             'message': 'Invalid action'
         }), 400
     
+    Notification.query.filter_by(user_id=current_user.id, notification_type='visitor_permission',
+                                 related_id=visitor.id, is_read=False).update({'is_read': True})
     db.session.commit()
     
     log_activity('Visitor Permission', f"Resident {action}ed visitor {visitor.visitor_name}", current_user)
     
-    socketio.emit('visitor_permission_update', {
-        'visitor_id': visitor.id,
-        'visitor_name': visitor.visitor_name,
-        'permission_status': visitor.permission_status,
-        'flat_number': visitor.flat_number,
-        'action': action
-    }, room=f"society_{current_user.society_name}")
+    if visitor.guard_id:
+        socketio.emit('visitor_permission_update', {
+            'visitor_id': visitor.id, 'visitor_name': visitor.visitor_name,
+            'permission_status': visitor.permission_status, 'flat_number': visitor.flat_number, 'action': action
+        }, room=f'user_{visitor.guard_id}')
     
     return jsonify({
         'success': True,
@@ -3674,6 +3646,7 @@ def get_pending_visitors_admin():
             'visitor_phone': v.visitor_phone,
             'purpose': v.purpose,
             'flat_number': v.flat_number,
+            'resident_approval_required': v.guard_id is not None,
             'permission_status': v.permission_status,
             'entry_time': api_timestamp(v.entry_time) if v.entry_time else None,
             'created_at': api_timestamp(v.created_at) if v.created_at else None
@@ -3683,6 +3656,7 @@ def get_pending_visitors_admin():
             'visitor_name': v.visitor_name,
             'purpose': v.purpose,
             'flat_number': v.flat_number,
+            'resident_approval_required': v.guard_id is not None,
             'entry_time': api_timestamp(v.entry_time) if v.entry_time else None
         } for v in pending]
     })
@@ -3695,11 +3669,13 @@ def approve_visitor_admin():
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
     
     data = request.get_json()
-    visitor = VisitorLog.query.get(data['visitor_id'])
+    visitor = db.session.get(VisitorLog, data['visitor_id'], with_for_update=True)
     
     if not visitor or visitor.society_name != current_user.society_name:
         return jsonify({'success': False, 'message': 'Visitor not found'}), 404
     
+    if visitor.guard_id is not None:
+        return jsonify({'success': False, 'message': 'The selected resident must decide this request'}), 403
     if visitor.status in ('inside', 'exited'):
         return jsonify({'success': False, 'message': 'Visit has already started'}), 409
     visitor.permission_status = 'approved'
@@ -3715,11 +3691,13 @@ def reject_visitor_admin():
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
     
     data = request.get_json()
-    visitor = VisitorLog.query.get(data['visitor_id'])
+    visitor = db.session.get(VisitorLog, data['visitor_id'], with_for_update=True)
     
     if not visitor or visitor.society_name != current_user.society_name:
         return jsonify({'success': False, 'message': 'Visitor not found'}), 404
     
+    if visitor.guard_id is not None:
+        return jsonify({'success': False, 'message': 'The selected resident must decide this request'}), 403
     if visitor.status in ('inside', 'exited'):
         return jsonify({'success': False, 'message': 'Visit has already started'}), 409
     visitor.permission_status = 'rejected'
@@ -4335,7 +4313,11 @@ def get_visitor_history():
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
     query = VisitorLog.query.filter_by(society_name=current_user.society_name)
     if current_user.role == 'resident':
-        query = query.filter_by(flat_number=current_user.flat_number)
+        query = query.filter(
+            func.upper(func.trim(VisitorLog.flat_number)) == (current_user.flat_number or '').strip().upper(),
+            db.or_(VisitorLog.guard_id.is_(None), VisitorLog.is_pre_approved.is_(True),
+                   VisitorLog.resident_id == current_user.id)
+        )
     visitors = query.order_by(VisitorLog.created_at.desc()).limit(50).all()
     
     return jsonify({
@@ -4609,15 +4591,8 @@ def create_visitor():
 @app.route('/api/visitors/<int:visitor_id>/approve', methods=['POST'])
 @login_required
 def approve_visitor(visitor_id):
-    visitor = VisitorLog.query.get(visitor_id)
-    if not visitor or visitor.resident_id != current_user.id or visitor.society_name != current_user.society_name:
-        return jsonify({'success': False}), 403
-    if visitor.status in ('inside', 'exited'):
-        return jsonify({'success': False, 'message': 'Visit has already started'}), 409
-    visitor.status = 'approved'
-    visitor.permission_status = 'approved'
-    db.session.commit()
-    return jsonify({'success': True})
+    return decide_visitor_permission(visitor_id, 'allow')
+
 
 @app.route('/api/maintenance-requests/<int:req_id>/upvote', methods=['POST'])
 @login_required

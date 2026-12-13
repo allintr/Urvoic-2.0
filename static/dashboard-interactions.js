@@ -251,7 +251,9 @@
                     const chatAlert = ['chat_join_request', 'chat_join_approved'].includes(item.type);
                     const accountRequest = item.type === 'society_application';
                     const businessBill = item.type === 'business_platform_bill';
-                    const open = chatAlert && typeof window.showResidentsChatPage === 'function'
+                    const visitorRequest = item.type === 'visitor_permission' && residentDashboard;
+                    const open = visitorRequest && typeof window.showVisitorLogPage === 'function'
+                        ? window.showVisitorLogPage : chatAlert && typeof window.showResidentsChatPage === 'function'
                         ? window.showResidentsChatPage
                         : accountRequest && typeof window.showManageMembersPage === 'function'
                             ? () => window.showManageMembersPage(/security guard/i.test(item.message) ? 'guards' : 'residents')
@@ -261,7 +263,7 @@
                         const linkButton = document.createElement('button');
                         linkButton.type = 'button';
                         linkButton.className = 'btn-secondary notification-open-btn';
-                        linkButton.textContent = chatAlert ? 'Open chat groups' : businessBill ? 'View platform bills' : 'Review in Members';
+                        linkButton.textContent = visitorRequest ? 'Open visitor requests' : chatAlert ? 'Open chat groups' : businessBill ? 'View platform bills' : 'Review in Members';
                         linkButton.addEventListener('click', () => {
                             panel.classList.remove('active');
                             document.getElementById('notificationOverlay')?.classList.remove('active');

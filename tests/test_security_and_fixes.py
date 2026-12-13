@@ -835,6 +835,56 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
         self.assertEqual(guard.post(f'/api/guard/visitor-checkout/{visitor_id}').status_code, 410)
 
 
+    def test_guard_routes_visitor_approval_only_to_the_selected_resident(self):
+        with app.app_context():
+            peer = User(email='flat-peer@test.com', full_name='Flat Peer', phone='1000000000',
+                        user_type='resident', role='resident', is_approved=True,
+                        society_name='Alpha Society', flat_number='A-102')
+            peer.set_password('pass123')
+            db.session.add(peer)
+            db.session.get(User, self.ids['admin_a']).flat_number = 'A-102'
+            db.session.get(User, self.ids['res_b']).flat_number = 'A-102'
+            db.session.commit()
+            peer_id = peer.id
+        guard, resident, other, admin, foreign = (app.test_client() for _ in range(5))
+        accounts = ((guard, 'guard_a'), (resident, 'res_a'), (other, 'flat-peer'),
+                    (admin, 'admin_a'), (foreign, 'res_b'))
+        for client, name in accounts:
+            self.assertEqual(self.login_as(client, name + '@test.com').status_code, 200)
+        gs, rs, osock, ads, fs = [socketio.test_client(app, flask_test_client=c) for c, _ in accounts]
+        try:
+            payload = dict(visitor_name='Sample visitor', visitor_phone='1111111111', flat_number=' a-102 ')
+            self.assertEqual(guard.post('/api/visitor-log', json=payload).status_code, 409)
+            for bad in ('admin_a', 'res_b'):
+                self.assertEqual(guard.post('/api/visitor-log', json={**payload, 'resident_id': self.ids[bad]}).status_code, 404)
+            created = guard.post('/api/visitor-log', json={**payload, 'resident_id': self.ids['res_a']})
+            self.assertEqual(created.status_code, 200)
+            visit_id = created.get_json()['visitor_id']
+            self.assertIn('new_visitor_pending', [e['name'] for e in rs.get_received()])
+            for client, sock in ((other, osock), (admin, ads), (foreign, fs)):
+                self.assertNotIn('new_visitor_pending', [e['name'] for e in sock.get_received()])
+                self.assertFalse(any(n['type'] == 'visitor_permission' for n in client.get('/api/notifications').get_json()['notifications']))
+                self.assertEqual(client.post(f'/api/visitor-log/{visit_id}/permission', json={'action': 'allow'}).status_code, 404)
+            self.assertNotIn(visit_id, {v['id'] for v in other.get('/api/visitor-log').get_json()['visitors']})
+            pending = admin.get('/api/visitors/pending').get_json()['visitors']
+            self.assertTrue(next(v for v in pending if v['id'] == visit_id)['resident_approval_required'])
+            for action in ('approve', 'reject'):
+                self.assertEqual(admin.post('/api/visitors/' + action, json={'visitor_id': visit_id}).status_code, 403)
+            self.assertEqual(guard.post(f'/api/visitor-log/{visit_id}/ask-permission').status_code, 200)
+            notices = resident.get('/api/notifications').get_json()
+            self.assertEqual(sum(n['type'] == 'visitor_permission' for n in notices['notifications']), 1)
+            self.assertEqual(resident.post(f'/api/visitor-log/{visit_id}/permission', json={'action': 'deny'}).status_code, 200)
+            self.assertIn('visitor_permission_update', [e['name'] for e in gs.get_received()])
+            self.assertNotIn('visitor_permission_update', [e['name'] for e in osock.get_received()])
+            self.assertEqual(resident.post(f'/api/visitor-log/{visit_id}/permission', json={'action': 'allow'}).status_code, 409)
+            self.assertEqual(guard.post(f'/api/guard/visitor-checkin/{visit_id}').status_code, 409)
+            visit2 = guard.post('/api/visitor-log', json={**payload, 'resident_id': peer_id}).get_json()['visitor_id']
+            self.assertEqual(other.post(f'/api/visitor-log/{visit2}/permission', json={'action': 'allow'}).status_code, 200)
+            self.assertEqual(guard.post(f'/api/guard/visitor-checkin/{visit2}').status_code, 200)
+        finally:
+            for sock in (gs, rs, osock, ads, fs):
+                sock.disconnect()
+
     def test_society_bill_recipients_and_gateway_confirmation(self):
         admin = app.test_client()
         self.login_as(admin, 'admin_a@test.com')

@@ -224,12 +224,47 @@ body{
 .ann-card-meta-item { display: flex; align-items: center; gap: 6px; }
 .ann-card-meta-item i { width: 14px; height: 14px; }
 .ann-card-actions { display: flex; gap: 8px; margin-left: auto; align-items: center; }
-.icon-btn-edit, .icon-btn-delete { background: transparent; border: none; padding: 6px; border-radius: 6px; cursor: pointer; transition: all 0.2s; }
-.icon-btn-edit { color: var(--blue); }
-.icon-btn-edit:hover { background: var(--blue-bg); }
-.icon-btn-delete { color: var(--pending-red); }
-.icon-btn-delete:hover { background: var(--pending-red-light); }
-.icon-btn-edit i, .icon-btn-delete i { width: 18px; height: 18px; }
+.workspace--admin .admin-icon-action {
+    appearance: none;
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    inline-size: 38px;
+    block-size: 38px;
+    padding: 0;
+    border: 1px solid #d6e3dc;
+    border-radius: 9px;
+    background: #fff;
+    color: #225243;
+    cursor: pointer;
+    transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+.workspace--admin .admin-icon-action svg { inline-size: 17px; block-size: 17px; stroke: currentColor; stroke-width: 1.8; }
+.workspace--admin .admin-icon-action:hover { background: #edf6f1; border-color: #b9d2c5; }
+.workspace--admin .admin-icon-action:active { background: #dceee4; }
+.workspace--admin .admin-icon-action:focus-visible { outline: 2px solid #176c54; outline-offset: 2px; }
+.workspace--admin .admin-icon-action--danger { color: #a1312c; }
+.workspace--admin .admin-icon-action--danger:hover { background: #fff2f1; border-color: #efc0bd; }
+.workspace--admin .admin-icon-action--danger:active { background: #fbe1de; }
+.workspace--admin .admin-icon-action--danger:focus-visible { outline-color: #a1312c; }
+@media (pointer: coarse), (max-width: 600px) {
+    .workspace--admin .admin-icon-action { inline-size: 44px; block-size: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .workspace--admin .admin-icon-action { transition: none; }
+}
+#past-announcements-list .announcement-card { min-width: 0; padding-block: 12px; }
+#past-announcements-list .announcement-card + .announcement-card { border-top: 1px solid #e2ebe6; }
+#past-announcements-list .announcement-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+#past-announcements-list .announcement-header h4 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+#past-announcements-list .announcement-actions { display: flex; flex: none; align-items: center; gap: 7px; }
+#past-announcements-list .announcement-content { margin: 8px 0; overflow-wrap: anywhere; }
+#past-announcements-list .announcement-date { color: #50675f; font-size: .875rem; }
 .form-toggle { display: flex; background: var(--glass); border-radius: 40px; padding: 4px; margin-bottom: 24px; max-width: 600px; overflow-x: auto; }
 .form-toggle .toggle-btn { flex: 1; text-align: center; padding: 10px; border-radius: 40px; border: none; background: transparent; font-weight: 600; font-size: 14px; color: var(--muted); cursor: pointer; transition: all 0.2s ease-in-out; display: flex; align-items: center; justify-content: center; flex-shrink: 0; min-width: 120px; }
 .form-toggle .toggle-btn.active { background: var(--brand); color: white; box-shadow: 0 4px 10px rgba(0,182,122,0.2); }

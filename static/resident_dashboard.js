@@ -596,6 +596,7 @@ function renderResidentVisitorRequests(visitors) {
                     if (!response.ok) throw new Error(result.message);
                     showToast(result.message, 'success');
                     loadResidentVisitors();
+                    window.dispatchEvent(new Event('urvoic:notifications'));
                 } catch (error) {
                     showToast(error.message || 'Could not update the arrival.', 'error');
                     buttons.forEach(item => { item.disabled = false; });
@@ -644,57 +645,107 @@ async function loadResidentPayments() {
     const history = document.getElementById('payment-history-list');
     if (!pending || !history) return;
     const currency = new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR'});
+    const calendarDate = new Intl.DateTimeFormat('en-IN', {
+        dateStyle: 'medium', timeZone: 'Asia/Kolkata'
+    });
+    const sections = [
+        {container: pending, count: document.getElementById('pending-dues-count'), pending: true, empty: 'No pending society dues.'},
+        {container: history, count: document.getElementById('payment-history-count'), pending: false, empty: 'No payments recorded yet.'}
+    ];
+    const element = (tag, className, text) => {
+        const node = document.createElement(tag);
+        node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
+    };
+    const icon = name => {
+        const node = document.createElement('i');
+        node.dataset.lucide = name;
+        node.setAttribute('aria-hidden', 'true');
+        return node;
+    };
+    const formatDate = value => {
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? '' : calendarDate.format(date);
+    };
+
+    function makeBill(item, isPending) {
+        const card = element('article', 'payment-card resident-payment-card');
+        const top = element('div', 'resident-payment-eyebrow');
+        const ref = (item.payment_type === 'maintenance' ? 'Maintenance' : 'Society bill') + ' #' + item.id;
+        const paid = ['paid', 'completed'].includes(item.status);
+        const status = element('span', 'resident-payment-badge',
+            isPending ? 'Due' : paid ? 'Paid' : ({
+                failed: 'Failed', cancelled: 'Cancelled', refunded: 'Refunded'
+            }[item.status] || 'Recorded'));
+        status.dataset.tone = isPending ? 'due' : paid ? 'paid' : 'neutral';
+        top.append(element('span', 'resident-payment-reference', ref), status);
+        const heading = element('div', 'resident-payment-heading');
+        heading.append(element('h3', 'resident-payment-title', item.description || 'Society bill'),
+            element('strong', 'resident-payment-amount', currency.format(item.amount)));
+
+        const meta = element('div', 'resident-payment-meta');
+        if (item.payee_name) {
+            const payee = element('span', '', 'Payee: ' + item.payee_name);
+            meta.append(payee);
+        }
+        const rawDate = item.paid_date || item.due_date;
+        if (rawDate && formatDate(rawDate)) {
+            const date = element('span', 'resident-payment-date');
+            const time = element('time', '', formatDate(rawDate));
+            time.dateTime = rawDate;
+            date.append(icon('calendar-days'), document.createTextNode(item.paid_date ? 'Paid ' : 'Due '), time);
+            meta.append(date);
+        }
+        card.append(top, heading);
+        if (meta.childElementCount) card.append(meta);
+
+        const actions = element('div', 'resident-payment-actions');
+        if (item.photo_url) {
+            const attachment = element('a', 'resident-payment-attachment');
+            attachment.href = item.photo_url;
+            attachment.target = '_blank';
+            attachment.rel = 'noopener';
+            attachment.append(icon('clipboard-list'), document.createTextNode('View attachment'));
+            actions.append(attachment);
+        }
+        if (isPending && item.online_available) {
+            const pay = element('button', 'btn-primary resident-payment-pay');
+            pay.type = 'button';
+            pay.append(icon('credit-card'), document.createTextNode('Pay now'));
+            pay.addEventListener('click', () => payNow(item.id));
+            actions.append(pay);
+        } else if (isPending) {
+            actions.append(element('span', 'resident-payment-unavailable', 'Online payment unavailable'));
+        }
+        if (actions.childElementCount) card.append(actions);
+        return card;
+    }
+
+    for (const section of sections) section.container.setAttribute('aria-busy', 'true');
     try {
-        const response = await fetch('/api/payments');
+        const response = await fetch('/api/payments', {cache: 'no-store'});
         const result = await response.json();
         if (!response.ok || !result.success) throw new Error(result.message);
-        for (const [container, items, empty] of [
-            [pending, result.payments.filter(item => item.status === 'pending'), 'No pending society dues.'],
-            [history, result.payments.filter(item => item.status !== 'pending'), 'No completed payments yet.']
-        ]) {
-            const cards = items.map(item => {
-                const card = document.createElement('article');
-                card.className = 'payment-card';
-                const info = document.createElement('div');
-                info.className = 'payment-info';
-                const title = document.createElement('h4');
-                title.textContent = item.description || 'Society bill';
-                const detail = document.createElement('p');
-                const date = item.paid_date ? 'Paid ' + window.urvoicTimestamp(item.paid_date) :
-                    (item.due_date ? 'Due ' + item.due_date : '');
-                detail.textContent = ['Bill #' + item.id, item.payee_name, date].filter(Boolean).join(' · ');
-                info.append(title, detail);
-                const amount = document.createElement('strong');
-                amount.textContent = currency.format(item.amount);
-                card.append(info, amount);
-                if (item.photo_url) {
-                    const photo = document.createElement('a');
-                    photo.href = item.photo_url;
-                    photo.target = '_blank';
-                    photo.rel = 'noopener';
-                    photo.textContent = 'View attachment';
-                    card.append(photo);
-                }
-                if (item.online_available) {
-                    const pay = document.createElement('button');
-                    pay.type = 'button';
-                    pay.className = 'btn-pay';
-                    pay.textContent = 'Pay now';
-                    pay.addEventListener('click', () => payNow(item.id));
-                    card.append(pay);
-                }
-                return card;
-            });
-            if (!cards.length) {
-                const notice = document.createElement('p');
-                notice.textContent = empty;
-                cards.push(notice);
+        for (const section of sections) {
+            const items = result.payments.filter(item => (item.status === 'pending') === section.pending);
+            if (section.count) {
+                section.count.textContent = String(items.length);
+                section.count.hidden = false;
             }
-            container.replaceChildren(...cards);
+            section.container.replaceChildren(...(items.length ? items.map(item => makeBill(item, section.pending))
+                : [element('p', 'resident-empty', section.empty)]));
         }
-    } catch (error) {
-        pending.textContent = error.message || 'Could not load pending dues.';
-        history.textContent = 'Payment history is unavailable.';
+        window.lucide?.createIcons();
+    } catch {
+        for (const section of sections) {
+            if (section.count) section.count.hidden = true;
+            section.container.replaceChildren(element('p', 'resident-empty',
+                section.pending ? 'Could not load pending dues. Try reopening Payments & Bills.'
+                    : 'Payment history is temporarily unavailable.'));
+        }
+    } finally {
+        for (const section of sections) section.container.removeAttribute('aria-busy');
     }
 }
 
@@ -1307,7 +1358,8 @@ function initSocketIO() {
             if (modal) modal.classList.add('active');
             
             showToast(`Visitor ${data.visitor_name} is at the gate`, 'success');
-            addResidentNotification('Visitor at Gate', `${data.visitor_name} is requesting entry to your flat`);
+            window.dispatchEvent(new Event('urvoic:notifications'));
+            if (currentView === 'visitor-log-view') loadResidentVisitors();
         });
     }
 }
@@ -1327,7 +1379,8 @@ function respondToVisitor(action) {
             const modal = document.getElementById('visitor-request-modal');
             if (modal) modal.classList.remove('active');
             showToast(`Visitor ${action === 'allow' ? 'Allowed' : 'Denied'}`, 'success');
-            loadResidentVisitors(); // Refresh list
+            loadResidentVisitors();
+            window.dispatchEvent(new Event('urvoic:notifications'));
         } else {
             showToast('Error updating status', 'error');
         }

@@ -292,20 +292,60 @@ let activityLog = [];
 function initVisitorLogPage() {
     loadGuardVisitorLog();
     
-    // --- ADD THIS: Auto-Uppercase ---
     const flatInput = document.getElementById('visitor-flat');
-    if (flatInput) {
-        flatInput.addEventListener('input', function(e) {
-            this.value = this.value.toUpperCase();
-        });
-    }
-    // --------------------------------
-    
+    const host = document.getElementById('visitor-resident');
+    const hostHelp = document.getElementById('visitor-resident-help');
     const form = document.getElementById('check-in-form');
+    if (!form || !flatInput || !host || !hostHelp) return;
+    const submit = form.querySelector('button[type="submit"]');
+    let directory = null;
+    let loading = null;
+    let submitting = false;
+
+    function renderHosts() {
+        const flat = flatInput.value.trim().toUpperCase();
+        const previous = host.value;
+        const matches = (directory || []).filter(user => user.role === 'resident' &&
+            (user.flat_number || '').trim().toUpperCase() === flat);
+        const prompt = !flat ? 'Enter a flat number first' : loading ? 'Loading residents…' :
+            !directory ? 'Resident list unavailable' : matches.length ? 'Select a resident' : 'No approved residents for this flat';
+        host.replaceChildren(new Option(prompt, ''));
+        for (const person of matches) host.add(new Option(person.full_name, String(person.id)));
+        host.disabled = matches.length === 0;
+        if (matches.some(person => String(person.id) === previous)) host.value = previous;
+        else if (matches.length === 1) host.value = String(matches[0].id);
+        hostHelp.textContent = flat && !loading && !directory ?
+            'Could not load residents. Click the flat field to retry.' :
+            'Only the selected resident receives the approval request.';
+        if (submit) submit.disabled = !host.value || submitting;
+    }
+
+    function loadHosts() {
+        if (directory || loading) return;
+        loading = fetch('/api/guard/residents', {cache:'no-store'}).then(response => {
+            if (!response.ok) throw new Error();
+            return response.json();
+        }).then(result => { directory = Array.isArray(result.residents) ? result.residents : []; })
+            .catch(() => {}).finally(() => { loading = null; renderHosts(); });
+        renderHosts();
+    }
+
+    flatInput.addEventListener('focus', loadHosts);
+    flatInput.addEventListener('input', () => {
+        flatInput.value = flatInput.value.toUpperCase();
+        loadHosts();
+        renderHosts();
+    });
+    host.addEventListener('change', renderHosts);
+    renderHosts();
+
     if (form) {
         form.addEventListener('submit', (e) => {
             e.preventDefault();
             
+            if (submitting || !host.value) return;
+            submitting = true;
+            renderHosts();
             const visitorName = document.getElementById('visitor-name').value;
             const visitorMobile = document.getElementById('visitor-mobile').value;
             const flatNo = document.getElementById('visitor-flat').value;
@@ -319,6 +359,7 @@ function initVisitorLogPage() {
                     visitor_name: visitorName,
                     visitor_phone: visitorMobile,
                     flat_number: flatNo,
+                    resident_id: Number(host.value),
                     purpose: purpose,
                     vehicle_number: vehicle
                 })
@@ -326,15 +367,18 @@ function initVisitorLogPage() {
             .then(res => res.json())
             .then(data => {
                 if (data.success) {
-                    showToast('Permission request sent to the resident.', 'success');
+                    showToast(data.message || 'Permission request sent to the selected resident.', 'success');
                     form.reset();
                     loadGuardVisitorLog();
                     addGuardActivity(`New visitor: ${visitorName} to Flat ${flatNo}`);
                 } else {
                     showToast(data.message || 'Failed to log visitor', 'error');
+                    directory = null;
+                    loadHosts();
                 }
             })
-            .catch(err => showToast('Failed to log visitor', 'error'));
+            .catch(() => showToast('Failed to log visitor', 'error'))
+            .finally(() => { submitting = false; renderHosts(); });
         });
     }
 }

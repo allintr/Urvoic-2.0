@@ -13,7 +13,7 @@
     
     <link rel="stylesheet" href="/static/urvoic-dialog.css?v=1">
     <script src="/static/urvoic-dialog.js?v=1" defer></script>
-    <script src="/static/guard_dashboard.js?v=dialog-1" defer></script>
+    <script src="/static/guard_dashboard.js?v=visitor-host-1" defer></script>
     <link rel="stylesheet" href="/static/dashboard-interactions.css?v=notice-layout-1">
     <script src="/static/dashboard-interactions.js?v=notice-layout-1" defer></script>
     <link rel="icon" href="/static/urvoic-mark.png">
@@ -156,6 +156,13 @@
                             <label for="visitor-flat">Flat No.</label>
                             <input type="text" id="visitor-flat" class="form-input" placeholder="e.g., A-101" required>
                         </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="visitor-resident">Resident to notify</label>
+                        <select id="visitor-resident" class="form-input" aria-describedby="visitor-resident-help" required disabled>
+                            <option value="">Enter a flat number first</option>
+                        </select>
+                        <small id="visitor-resident-help" aria-live="polite">Only the selected resident receives the approval request.</small>
                     </div>
                     <div class="form-grid-2">
                         <div class="form-group">
