@@ -167,8 +167,23 @@ def api_timestamp(value):
     return value.isoformat()
 
 
+SOCIETY_IST = timezone(timedelta(hours=5, minutes=30), 'IST')
+
+
 def society_today():
-    return datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+    return datetime.now(SOCIETY_IST).date().isoformat()
+
+
+def shift_time_utc(value):
+    if not isinstance(value, str) or not re.fullmatch(
+        r'\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:\d{2})?', value
+    ):
+        raise ValueError('invalid shift time')
+    stamp = datetime.fromisoformat(value)
+    if stamp.tzinfo is None:
+        # The shift form uses datetime-local and explicitly asks for IST.
+        stamp = stamp.replace(tzinfo=SOCIETY_IST)
+    return stamp.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def can_view_visitor(visitor):
@@ -2531,38 +2546,29 @@ def create_shift_report():
     
     data = request.get_json()
     
-    shift_date = data.get('shift_date') or society_today().isoformat()
+    shift_date = data.get('shift_date') or society_today()
     try:
         local_midnight = datetime.strptime(shift_date, '%Y-%m-%d')
-    except (TypeError, ValueError):
+        if local_midnight.date().isoformat() != shift_date:
+            raise ValueError
+        start_utc = local_midnight.replace(tzinfo=SOCIETY_IST).astimezone(timezone.utc).replace(tzinfo=None)
+        end_utc = start_utc + timedelta(days=1)
+    except (TypeError, ValueError, OverflowError):
         return jsonify({'success': False, 'message': 'Enter a valid shift date'}), 400
-    start_utc = local_midnight - timedelta(hours=5, minutes=30)
-    end_utc = start_utc + timedelta(days=1)
+
+    try:
+        raw_start, raw_end = data.get('shift_start_time'), data.get('shift_end_time')
+        shift_start = shift_time_utc(raw_start) if raw_start not in (None, '') else None
+        shift_end = (shift_time_utc(raw_end) if raw_end not in (None, '')
+                     else datetime.now(timezone.utc).replace(tzinfo=None))
+    except (ValueError, OverflowError):
+        return jsonify({'success': False, 'message': 'Enter valid shift start and end times'}), 400
+    if shift_start is not None and shift_end <= shift_start:
+        return jsonify({'success': False, 'message': 'Choose an end time after the start time'}), 400
+
     visitors_count = VisitorLog.query.filter_by(guard_id=current_user.id, society_name=current_user.society_name).filter(
         VisitorLog.created_at >= start_utc, VisitorLog.created_at < end_utc).count()
 
-    shift_start = None
-    if data.get('shift_start_time'):
-        try:
-            shift_start = datetime.strptime(data['shift_start_time'], '%Y-%m-%dT%H:%M')
-        except:
-            try:
-                shift_start = datetime.strptime(data['shift_start_time'], '%Y-%m-%d %H:%M:%S')
-            except:
-                shift_start = None
-    
-    shift_end = None
-    if data.get('shift_end_time'):
-        try:
-            shift_end = datetime.strptime(data['shift_end_time'], '%Y-%m-%dT%H:%M')
-        except:
-            try:
-                shift_end = datetime.strptime(data['shift_end_time'], '%Y-%m-%d %H:%M:%S')
-            except:
-                shift_end = datetime.utcnow()
-    else:
-        shift_end = datetime.utcnow()
-    
     report = ShiftReport(
         guard_id=current_user.id,
         guard_name=current_user.full_name,

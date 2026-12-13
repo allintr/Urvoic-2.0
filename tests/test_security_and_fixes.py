@@ -235,6 +235,32 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
         self.assertEqual(admin.post(path, json={'business_id': self.ids['biz']}).status_code, 200)
         self.assertIn(request_id, {item['id'] for item in provider.get('/api/business/bookings').get_json()['bookings']})
 
+    def test_shift_report_normalizes_ist_and_handles_overnight_shifts(self):
+        guard, admin = app.test_client(), app.test_client()
+        self.assertEqual(self.login_as(guard, 'guard_a@test.com').status_code, 200)
+        self.assertEqual(self.login_as(admin, 'admin_a@test.com').status_code, 200)
+        payload = {'shift_date': '2027-01-04', 'shift_start_time': '2027-01-04T00:15',
+                   'shift_end_time': '2027-01-04T08:45', 'notes':'IST day boundary'}
+        for invalid in ('wrong', 0, '2027-01-03T23:00'):
+            self.assertEqual(guard.post('/api/shift-reports', json={**payload, 'shift_end_time': invalid}).status_code, 400)
+        self.assertEqual(guard.get('/api/shift-reports').get_json()['reports'], [])
+        result = guard.post('/api/shift-reports', json=payload)
+        self.assertEqual(result.status_code, 200)
+        report_id = result.get_json()['report_id']
+        for client in (guard, admin):
+            report = next(r for r in client.get('/api/shift-reports').get_json()['reports'] if r['id'] == report_id)
+            self.assertEqual(report['shift_date'], '2027-01-04')
+            self.assertEqual(report['shift_start_time'], '2027-01-03T18:45:00+00:00')
+            self.assertEqual(report['shift_end_time'], '2027-01-04T03:15:00+00:00')
+        overnight = guard.post('/api/shift-reports', json={
+            'shift_date': '2027-01-04', 'shift_start_time': '2027-01-04T23:00',
+            'shift_end_time': '2027-01-05T03:01:00+05:30',
+        })
+        self.assertEqual(overnight.status_code, 200)
+        report = next(r for r in guard.get('/api/shift-reports').get_json()['reports'] if r['id'] == overnight.get_json()['report_id'])
+        self.assertEqual(report['shift_start_time'], '2027-01-04T17:30:00+00:00')
+        self.assertEqual(report['shift_end_time'], '2027-01-04T21:31:00+00:00')
+
     def test_previously_dead_routes_are_registered(self):
         client = app.test_client()
         for path in ["/demo_resident", "/demo_admin", "/demo_guard", "/demo_business"]:
