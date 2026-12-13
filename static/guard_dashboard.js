@@ -287,18 +287,18 @@ function initVisitorLogPage() {
     function renderHosts() {
         const flat = flatInput.value.trim().toUpperCase();
         const previous = host.value;
-        const matches = (directory || []).filter(user => user.role === 'resident' &&
+        const matches = (directory || []).filter(user => ['resident', 'admin'].includes(user.role) &&
             (user.flat_number || '').trim().toUpperCase() === flat);
-        const prompt = !flat ? 'Enter a flat number first' : loading ? 'Loading residents…' :
-            !directory ? 'Resident list unavailable' : matches.length ? 'Select a resident' : 'No approved residents for this flat';
+        const prompt = !flat ? 'Enter a flat number first' : loading ? 'Loading hosts…' :
+            !directory ? 'Host list unavailable' : matches.length ? 'Select a host' : 'No approved hosts for this flat';
         host.replaceChildren(new Option(prompt, ''));
-        for (const person of matches) host.add(new Option(person.full_name, String(person.id)));
+        for (const person of matches) host.add(new Option(person.full_name + (person.role === 'admin' ? ' · Society admin' : ''), String(person.id)));
         host.disabled = matches.length === 0;
         if (matches.some(person => String(person.id) === previous)) host.value = previous;
         else if (matches.length === 1) host.value = String(matches[0].id);
         hostHelp.textContent = flat && !loading && !directory ?
-            'Could not load residents. Click the flat field to retry.' :
-            'Only the selected resident receives the approval request.';
+            'Could not load hosts. Click the flat field to retry.' :
+            'Only the selected host receives the approval request.';
         if (submit) submit.disabled = !host.value || submitting;
     }
 
@@ -349,7 +349,7 @@ function initVisitorLogPage() {
             .then(res => res.json())
             .then(data => {
                 if (data.success) {
-                    showToast(data.message || 'Permission request sent to the selected resident.', 'success');
+                    showToast(data.message || 'Permission request sent to the selected host.', 'success');
                     form.reset();
                     loadGuardVisitorLog();
                     addGuardActivity(`New visitor: ${visitorName} to Flat ${flatNo}`);
@@ -434,7 +434,7 @@ function initShiftReportPage() {
             const shiftType = document.getElementById('shift-type')?.value || '';
             const incidents = document.getElementById('shift-incidents')?.value || document.getElementById('gate-status-notes')?.value || '';
             const notes = document.getElementById('shift-notes')?.value || '';
-            const serviceProviders = document.getElementById('service-providers-count')?.value || 0;
+            const serviceProviders = Number(document.getElementById('service-providers-count')?.value || 0);
             
             if (!shiftStart || !shiftEnd || shiftEnd <= shiftStart) {
                 showToast('Choose an end time after the start time.', 'error'); return;
@@ -451,7 +451,7 @@ function initShiftReportPage() {
                     shift_type: shiftType,
                     incidents: incidents,
                     notes: notes,
-                    total_service_providers: parseInt(serviceProviders) || 0
+                    total_service_providers: serviceProviders
                 })
             })
             .then(res => res.json())
@@ -758,9 +758,13 @@ async function loadShiftHistory() {
         const response = await fetch('/api/shift-reports');
         const result = await response.json();
         if (!response.ok || !result.success) throw new Error(result.message);
+        const time = value => window.urvoicTimestamp(value) || 'Not recorded';
         container.innerHTML = (result.reports || []).slice(0,12).map(report =>
-            `<article class="ops-record"><div><strong>Shift report · ${escapeHtml(report.shift_date)}</strong><p>${Number(report.total_visitors) || 0} visitors recorded</p>
-            ${report.incidents ? `<p>${escapeHtml(report.incidents)}</p>` : ''}</div><span class="ops-tag ops-tag--good">Submitted</span></article>`
+            `<article class="ops-record"><div><strong>Shift report · ${escapeHtml(report.shift_date)}</strong>
+            <p>${escapeHtml(time(report.shift_start_time))} → ${escapeHtml(time(report.shift_end_time))} (IST)</p>
+            <p>${Number(report.total_visitors) || 0} visitor records · ${Number(report.total_service_providers) || 0} service providers</p>
+            ${report.incidents ? `<p>Gate events: ${escapeHtml(report.incidents)}</p>` : ''}
+            ${report.notes ? `<p>Handover: ${escapeHtml(report.notes)}</p>` : ''}</div><span class="ops-tag ops-tag--good">Submitted</span></article>`
         ).join('') || '<p class="ops-empty">No reports submitted yet.</p>';
     } catch {
         container.innerHTML = '<p class="ops-empty">Could not load submitted reports.</p>';
@@ -819,17 +823,19 @@ function displayResidentsForGuard(residents) {
 
 
 function navigateToInfo(pageKey) {
+    const data = window.UrvoicInfoPages?.[pageKey];
+    if (!data) return;
     hideAllViews();
-    const data = pageData[pageKey];
-    if (data) {
-        document.getElementById('pageTitle').innerText = data.title;
-        document.getElementById('pageSubtitle').innerText = data.subtitle;
-        document.getElementById('pageContent').innerHTML = data.content;
-        infoView.classList.add('active-view');
-        // This is important for the FAQ icons
-        window.lucide?.createIcons();
-        window.scrollTo(0, 0);
-    }
+    document.getElementById('pageTitle').textContent = data.title;
+    document.getElementById('pageSubtitle').textContent = data.subtitle;
+    const content = document.createElement('template');
+    content.innerHTML = data.content;
+    // The authenticated workspace need not load the external founder photo.
+    content.content.querySelector('.founder-img')?.remove();
+    document.getElementById('pageContent').replaceChildren(content.content);
+    infoView.classList.add('active-view');
+    window.lucide?.createIcons();
+    window.scrollTo(0, 0);
 }
 // --- REAL-TIME UPDATES ---
 const guardSocket = typeof io === 'function' ? io() : null;

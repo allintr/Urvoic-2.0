@@ -535,15 +535,14 @@ async function deleteMaintenanceRequest(requestId, requestTitle) {
 
 function loadResidentVisitors() {
     fetch('/api/visitor-log')
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                displayResidentVisitors(data.visitors || []);
-            }
+        .then(async res => {
+            const data = await res.json();
+            if (!res.ok || !data.success) throw new Error('Visitor history unavailable');
+            displayResidentVisitors(data.visitors || []);
         })
         .catch(() => {
             document.getElementById('pending-requests-list').textContent = 'Could not load visitor requests. Reopen to retry.';
-            document.getElementById('visitor-history-grid').textContent = 'Visitor history unavailable.';
+            document.getElementById('visitor-history-grid').innerHTML = '<li class="resident-visit-empty">Visitor history unavailable.</li>';
         });
 }
 
@@ -589,35 +588,67 @@ function renderResidentVisitorRequests(visitors) {
     }));
 }
 
+const visitorHistoryStatus = {
+    denied: { label: 'Denied', path: 'M7 7l10 10M17 7 7 17' },
+    allowed: { label: 'Allowed', path: 'm5 12 4 4L19 6' },
+    scheduled: { label: 'Pre-approved', path: 'M7 3v3m10-3v3M4 9h16M6 5h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm2 10 3 3 5-5' },
+    other: { label: 'Recorded', path: 'M8 12h8' }
+};
+
+function visitorHistoryTiming(visitor, state) {
+    const format = value => value && window.urvoicTimestamp(value);
+    if (state === 'denied') {
+        const declined = format(visitor.decision_at);
+        return declined ? 'Denied ' + declined : 'Entry declined';
+    }
+    const entered = format(visitor.entry_time);
+    const exited = format(visitor.exit_time);
+    if (entered) return 'Checked in ' + entered + (exited ? ' · Checked out ' + exited : '');
+    if (state === 'scheduled' && /^\d{4}-\d{2}-\d{2}$/.test(visitor.expected_date || '')) {
+        const day = new Date(visitor.expected_date + 'T00:00:00+05:30');
+        if (Number.isFinite(day.getTime())) {
+            const hasTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(visitor.expected_time || '');
+            const expected = hasTime
+                ? format(visitor.expected_date + 'T' + visitor.expected_time + ':00+05:30')
+                : new Intl.DateTimeFormat('en-IN', {timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short'}).format(day);
+            if (expected) return 'Expected ' + expected;
+        }
+    }
+    return state === 'allowed' || state === 'scheduled' ? 'Awaiting check-in' : 'No check-in recorded';
+}
+
 function displayResidentVisitors(visitors) {
     renderResidentVisitorRequests(visitors);
-    visitors = visitors.filter(visitor => visitor.permission_status !== 'pending' || visitor.is_pre_approved);
-    const container = document.getElementById('visitor-history-grid') || document.getElementById('resident-visitors-list');
+    const history = visitors.filter(visitor => visitor.permission_status !== 'pending' || visitor.is_pre_approved);
+    const container = document.getElementById('visitor-history-grid');
     if (!container) return;
-    
-    if (visitors.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;padding:20px;">No visitors recorded yet</p>';
+    if (!history.length) {
+        container.innerHTML = '<li class="resident-visit-empty">No visitors recorded yet.</li>';
         return;
     }
-    
-    container.innerHTML = visitors.map(v => {
-        const date = v.entry_time ? new Date(v.entry_time) : null;
-        const dateStr = date ? window.urvoicTimestamp(v.entry_time) : (v.expected_date ? `${v.expected_date} ${v.expected_time || ''}`.trim() : 'Awaiting check-in');
-        const statusClass = ['approved','allowed','pre-approved'].includes(v.permission_status) ? 'status-approved' : (v.permission_status === 'pending' ? 'status-pending' : 'status-denied');
-        const name = v.visitor_name || 'Visitor';
-        
+
+    container.innerHTML = history.map(visitor => {
+        const permission = visitor.permission_status;
+        const state = permission === 'denied' || permission === 'rejected' || visitor.status === 'denied'
+            ? 'denied'
+            : permission === 'pre-approved' || visitor.is_pre_approved ? 'scheduled'
+            : permission === 'allowed' || permission === 'approved' ? 'allowed' : 'other';
+        const {label, path} = visitorHistoryStatus[state];
+        const name = visitor.visitor_name || 'Visitor';
+        const initial = Array.from(name.trim())[0]?.toUpperCase() || 'V';
         return `
-            <div class="visitor-card">
-                <div class="visitor-info">
-                    <div class="visitor-avatar">${escapeHtml(name.charAt(0).toUpperCase())}</div>
-                    <div>
-                        <div class="visitor-name">${escapeHtml(name)}</div>
-                        <div class="visitor-detail">${escapeHtml(v.purpose || 'Visit')} | ${escapeHtml(dateStr)}</div>
-                    </div>
+            <li class="resident-visit resident-visit--${state}">
+                <span class="resident-visit__initial" aria-hidden="true">${escapeHtml(initial)}</span>
+                <div class="resident-visit__details">
+                    <strong>${escapeHtml(name)}</strong>
+                    <span class="resident-visit__purpose">${escapeHtml(visitor.purpose || 'Visit')}</span>
+                    <p>${escapeHtml(visitorHistoryTiming(visitor, state))}</p>
                 </div>
-                <span class="visitor-status ${statusClass}">${escapeHtml(v.permission_status)}</span>
-            </div>
-        `;
+                <span class="resident-visit__status">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${path}"/></svg>
+                    ${label}
+                </span>
+            </li>`;
     }).join('');
 }
 

@@ -42,6 +42,7 @@ function initChatInput() {
         const socket = io();
         const refreshNotifications = () => window.dispatchEvent(new Event('urvoic:notifications'));
         socket.on('notification', notice => {
+            if (notice?.type === 'shift_report') { refreshNotifications(); return; }
             if (notice?.type !== 'payment_proof_received') return;
             refreshNotifications();
             if (paymentsView?.classList.contains('active-view') &&
@@ -49,6 +50,10 @@ function initChatInput() {
                     !document.querySelector('dialog[open]')) {
                 loadPayments();
             }
+        });
+        socket.on('new_visitor_pending', () => {
+            refreshNotifications();
+            if (visitorLogView?.classList.contains('active-view')) loadVisitorLog();
         });
         socket.on('admin_demotion', refreshNotifications);
         socket.on('connect', refreshNotifications);
@@ -593,6 +598,7 @@ function handleSearch() {
     else if (query.includes('payment')) { showPaymentsPage(); } 
     else if (query.includes('announcement')) { showAnnouncementPage(); } 
     else if (query.includes('chat')) { showResidentsChatPage(); } 
+    else if (/shift|handover/.test(query)) { showShiftReportsPage(); }
     else if (query.includes('guard')) { showManageMembersPage('guards'); }
     else if (/business|service|provider/.test(query)) { showManageMembersPage('services'); }
     else if (query.includes('profile')) { showMyProfilePage(); }
@@ -1113,9 +1119,59 @@ function showMaintenancePage(filterName = 'pending') {
     loadMaintenanceRequests();
 }
 
-function showVisitorLogPage() { 
+function showVisitorLogPage(pending = false) {
     navigateToView('visitor-log-view');
+    if (pending === true) document.querySelector('#visitorToggle [data-target="pending-requests-list"]')?.click();
     loadVisitorLog();
+}
+
+let shiftReportRequest = 0;
+
+function shiftDuration(minutes) {
+    if (!Number.isInteger(minutes) || minutes < 0) return 'Not available';
+    const hours = Math.floor(minutes / 60), remainder = minutes % 60;
+    return [hours && `${hours}h`, (remainder || !hours) && `${remainder}m`].filter(Boolean).join(' ');
+}
+
+async function showShiftReportsPage(reportId = null) {
+    const id = Number(reportId);
+    const detailMode = Number.isSafeInteger(id) && id > 0;
+    const request = ++shiftReportRequest;
+    navigateToView('admin-shift-reports-view');
+    const status = document.getElementById('shift-reports-status');
+    const list = document.getElementById('admin-shift-reports-list');
+    document.getElementById('shift-reports-back').hidden = !detailMode;
+    document.getElementById('shift-reports-heading').textContent = detailMode ? 'Shift report details' : 'Recent reports';
+    status.textContent = detailMode ? 'Loading shift report…' : 'Loading shift reports…';
+    list.replaceChildren();
+    try {
+        const response = await fetch(detailMode ? '/api/shift-reports/' + id : '/api/shift-reports?limit=30');
+        const data = await response.json();
+        if (request !== shiftReportRequest) return;
+        if (!response.ok || !data.success) {
+            if (response.status === 404) { status.textContent = 'This shift report is no longer available.'; return; }
+            throw new Error();
+        }
+        const reports = detailMode ? [data.report] : data.reports;
+        status.textContent = reports.length ? '' : 'No guard shift reports have been submitted yet.';
+        list.innerHTML = reports.map(report => {
+            const time = value => window.urvoicTimestamp(value) || 'Not recorded';
+            const count = value => Number.isInteger(value) && value >= 0 ? String(value) : 'Not recorded';
+            const field = (label, value) => `<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`;
+            return `<details class="admin-shift-report" ${detailMode ? 'open' : ''}>
+                <summary><span><strong>${escapeHtml(report.guard_name || 'Guard')}</strong><small>Shift date · ${escapeHtml(report.shift_date || 'Not recorded')}</small></span>
+                    <span class="admin-shift-report__summary-time">${escapeHtml(time(report.shift_start_time))} → ${escapeHtml(time(report.shift_end_time))}</span></summary>
+                <div class="admin-shift-report__details"><dl>${field('Shift start (IST)', time(report.shift_start_time))}
+                    ${field('Shift end (IST)', time(report.shift_end_time))}${field('Duration', shiftDuration(report.duration_minutes))}
+                    ${field('Visitor records', count(report.total_visitors))}${field('Service providers reported', count(report.total_service_providers))}
+                    ${field('Submitted (IST)', time(report.created_at))}</dl>
+                    <section><h3>Gate events / incidents</h3><p>${escapeHtml(report.incidents || 'None reported.')}</p></section>
+                    <section><h3>Handover notes</h3><p>${escapeHtml(report.notes || 'No notes added.')}</p></section>
+                </div></details>`;
+        }).join('');
+    } catch {
+        if (request === shiftReportRequest) status.textContent = 'Could not load shift reports. Try opening Shift reports again.';
+    }
 }
 
 function showPaymentsPage() {
@@ -1393,20 +1449,20 @@ function displayPendingVisitors(visitors) {
                 </div>
             </div>
             <div class="visitor-actions" style="display:flex; gap:8px;">
-                ${v.resident_approval_required ? '<span class="request-status status-pending">Waiting for resident</span>' : `
-                <button class="btn-approve" onclick="approveVisitor(${Number(v.id)})" style="padding:8px 12px; background:var(--brand); color:white; border:none; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:4px;"><i data-lucide="check" style="width:16px; height:16px;"></i> Approve</button>
-                <button class="btn-reject" onclick="denyVisitor(${Number(v.id)})" style="padding:8px 12px; background:#dc3545; color:white; border:none; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:4px;"><i data-lucide="x" style="width:16px; height:16px;"></i> Deny</button>`}
+                ${v.resident_approval_required && !v.can_decide_as_host ? '<span class="request-status status-pending">Waiting for selected host</span>' : `
+                <button class="btn-approve" onclick="approveVisitor(${Number(v.id)}, ${v.can_decide_as_host === true})" style="padding:8px 12px; background:var(--brand); color:white; border:none; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:4px;"><i data-lucide="check" style="width:16px; height:16px;"></i> Approve</button>
+                <button class="btn-reject" onclick="denyVisitor(${Number(v.id)}, ${v.can_decide_as_host === true})" style="padding:8px 12px; background:#dc3545; color:white; border:none; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:4px;"><i data-lucide="x" style="width:16px; height:16px;"></i> Deny</button>`}
             </div>
         </div>
     `;}).join('');
     window.lucide?.createIcons();
 }
 
-function approveVisitor(id) {
-    fetch('/api/visitors/approve', {
+function approveVisitor(id, asHost = false) {
+    fetch(asHost ? '/api/visitor-log/' + id + '/permission' : '/api/visitors/approve', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ visitor_id: id })
+        body: JSON.stringify(asHost ? { action: 'allow' } : { visitor_id: id })
     })
     .then(res => res.json())
     .then(data => {
@@ -1420,11 +1476,11 @@ function approveVisitor(id) {
     .catch(err => showToast('Error approving visitor', 'error'));
 }
 
-function denyVisitor(id) {
-    fetch('/api/visitors/reject', {
+function denyVisitor(id, asHost = false) {
+    fetch(asHost ? '/api/visitor-log/' + id + '/permission' : '/api/visitors/reject', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ visitor_id: id })
+        body: JSON.stringify(asHost ? { action: 'deny' } : { visitor_id: id })
     })
     .then(res => res.json())
     .then(data => {
@@ -1961,7 +2017,7 @@ function loadMyProfileData() {
 
 function navigateToInfo(pageKey) {
     hideAllViews();
-    const data = pageData[pageKey];
+    const data = pageData[pageKey] || window.UrvoicInfoPages?.[pageKey];
     if (data) {
         document.getElementById('pageTitle').innerText = data.title;
         document.getElementById('pageSubtitle').innerText = data.subtitle;

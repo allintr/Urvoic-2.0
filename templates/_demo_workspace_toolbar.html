@@ -1,0 +1,15 @@
+<aside class="demo-workspace-strip" aria-label="Demo controls">
+    <div><strong>{{ 'Society admin' if demo_role == 'admin' else 'Security guard' if demo_role == 'guard' else demo_role|title }} demo</strong>
+        <span>Sample data. Changes are local to this demo.</span></div>
+    <nav aria-label="Switch demo role">
+        <label>Explore as
+            <select id="demo-workspace-role">
+                {% for key, label in [('resident','Resident'),('admin','Society admin'),('guard','Security guard'),('business','Business')] %}
+                <option value="{{ url_for('demo_' + key) }}"{% if demo_role == key %} selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <button type="button" id="demo-workspace-reset">Reset demo</button>
+        <a href="{{ url_for('index') }}">Back to Urvoic</a>
+    </nav>
+</aside>

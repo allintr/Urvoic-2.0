@@ -33,6 +33,7 @@ from app import (
     MaintenanceRequest,
     VisitorLog,
     Notification,
+    ShiftReport,
     purge_expired_visitor_history,
     ChatGroup,
     ChatMessage,
@@ -392,11 +393,103 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
         self.assertEqual(report['shift_start_time'], '2027-01-04T17:30:00+00:00')
         self.assertEqual(report['shift_end_time'], '2027-01-04T21:31:00+00:00')
 
+    def test_admin_shift_alert_and_report_show_timing_notes_and_access_scope(self):
+        guard, admin, resident, foreign, other_guard = (app.test_client() for _ in range(5))
+        self.assertEqual(self.login_as(guard, 'guard_a@test.com').status_code, 200)
+        self.assertEqual(self.login_as(admin, 'admin_a@test.com').status_code, 200)
+        self.assertEqual(self.login_as(resident, 'res_a@test.com').status_code, 200)
+        with app.app_context():
+            User.query.filter_by(email='res_b@test.com').one().role = 'admin'
+            peer = User(email='other_guard@test.com', full_name='Other Guard', phone='7777777777',
+                        role='guard', user_type='resident', is_approved=True, society_name='Alpha Society')
+            peer.set_password('pass123')
+            db.session.add(peer)
+            now = datetime(2027, 1, 4, 18, 40)
+            for name, check_in in [('Night shift', now), ('Previous shift', now - timedelta(hours=2)),
+                                    ('Only requested', None)]:
+                db.session.add(VisitorLog(visitor_name=name, visitor_phone='9999999999', flat_number='A-102',
+                                         society_name='Alpha Society', guard_id=self.ids['guard_a'],
+                                         guard_check_in_time=check_in, created_at=now))
+            db.session.commit()
+        self.assertEqual(self.login_as(foreign, 'res_b@test.com').status_code, 200)
+        self.assertEqual(self.login_as(other_guard, 'other_guard@test.com').status_code, 200)
+        payload = {'shift_date': '2027-01-04', 'shift_start_time': '2027-01-04T23:00',
+                   'shift_end_time': '2027-01-05T03:05', 'total_service_providers': 2,
+                   'incidents': 'Gate B closed temporarily.', 'notes': 'Check the intercom on handover.'}
+        with patch('app.emit_notification') as emit:
+            response = guard.post('/api/shift-reports', json=payload)
+            self.assertEqual(response.status_code, 200)
+            emit.assert_called_once_with(self.ids['admin_a'], {'type': 'shift_report'})
+        report_id = response.get_json()['report_id']
+        url = f'/api/shift-reports/{report_id}'
+        with app.app_context():
+            notification = Notification.query.filter_by(related_id=report_id, notification_type='shift_report').one()
+            notification.message = 'Legacy notification with no clock times'
+            db.session.commit()
+        report = admin.get(url).get_json()['report']
+        self.assertEqual(report['duration_minutes'], 245)
+        self.assertEqual(report['total_visitors'], 1)
+        self.assertEqual(report['total_service_providers'], 2)
+        self.assertEqual(report['notes'], payload['notes'])
+        self.assertIn(report, admin.get('/api/shift-reports?limit=30').get_json()['reports'])
+        self.assertIn('id="admin-shift-reports-view"', admin.get('/dashboard/admin').get_data(as_text=True))
+        self.assertEqual(guard.get(url).status_code, 200)
+        self.assertEqual(other_guard.get(url).status_code, 404)
+        self.assertEqual(resident.get(url).status_code, 403)
+        self.assertEqual(foreign.get(url).status_code, 404)
+        alerts = admin.get('/api/notifications').get_json()['notifications']
+        spot = next(a for a in alerts if a['type'] == 'shift_report')
+        self.assertEqual(spot['report_id'], report_id)
+        self.assertIn('4 Jan, 11:00 PM', spot['message'])
+        self.assertIn('5 Jan, 03:05 AM (IST)', spot['message'])
+        self.assertNotIn(payload['notes'], spot['message'])
+        self.assertFalse(any(a['type'] == 'shift_report' for a in foreign.get('/api/notifications').get_json()['notifications']))
+        with app.app_context():
+            User.query.filter_by(id=self.ids['admin_a']).one().role = 'resident'
+            db.session.commit()
+        self.assertFalse(any(a['type'] == 'shift_report' for a in admin.get('/api/notifications').get_json()['notifications']))
+        self.assertEqual(admin.get(url).status_code, 403)
+        with app.app_context():
+            legacy = ShiftReport(guard_id=self.ids['guard_a'], guard_name='Guard A', society_name='Alpha Society',
+                                 shift_date='2027-01-05', shift_start_time=None)
+            db.session.add(legacy)
+            db.session.commit()
+            legacy_id = legacy.id
+        self.assertIsNone(guard.get(f'/api/shift-reports/{legacy_id}').get_json()['report']['duration_minutes'])
+
     def test_previously_dead_routes_are_registered(self):
         client = app.test_client()
         for path in ["/demo_resident", "/demo_admin", "/demo_guard", "/demo_business"]:
             resp = client.get(path)
             self.assertEqual(resp.status_code, 200, f"{path} failed")
+
+    def test_public_demos_use_real_dashboards_but_no_real_identity_or_network(self):
+        guest = app.test_client()
+        signed_in = app.test_client()
+        self.assertEqual(self.login_as(signed_in, 'admin_a@test.com').status_code, 200)
+        anchors = {'resident': ('resident-dashboard-view', 'visitor-log-view', 901),
+                   'admin': ('admin-dashboard-view', 'admin-shift-reports-view', 902),
+                   'guard': ('guard-dashboard-view', 'shift-report-view', 903),
+                   'business': ('dashboard-view', 'platform-billing-view', 904)}
+        for role, (home, module, demo_id) in anchors.items():
+            for client in (guest, signed_in):
+                with self.subTest(role=role, signed_in=client is signed_in):
+                    response = client.get(f'/demo_{role}')
+                    html = response.get_data(as_text=True)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertIn("connect-src 'none'", response.headers['Content-Security-Policy'])
+                    self.assertIn("form-action 'none'", response.headers['Content-Security-Policy'])
+                    self.assertIn(f'workspace--{role} workspace--demo', html)
+                    self.assertIn(f'id="{home}"', html)
+                    self.assertIn(f'id="{module}"', html)
+                    self.assertIn(f'window.currentUserId = {demo_id};', html)
+                    self.assertIn(f'/static/demo-fixtures-{role}.js', html)
+                    self.assertNotIn('admin_a@test.com', html)
+                    self.assertNotIn('socket.io-4.8.1.min.js', html)
+                    self.assertNotIn('checkout.razorpay.com', html)
+        live = signed_in.get('/dashboard/admin').get_data(as_text=True)
+        self.assertNotIn('demo-workspace.js', live)
+        self.assertNotIn('workspace--demo', live)
 
     def test_forgot_password_never_leaks_debug_token(self):
         client = app.test_client()
@@ -408,7 +501,7 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
 
     def test_footer_links_to_urvoic_social_profiles(self):
         page = app.test_client().get('/').get_data(as_text=True)
-        footer = page.split('<footer class="site-footer">', 1)[1].split('</footer>', 1)[0]
+        footer = page.split('<footer class="urv-footer"', 1)[1].split('</footer>', 1)[0]
         for name, url in [('Instagram', 'https://www.instagram.com/urvoic'),
                           ('YouTube', 'https://youtube.com/@urvoic')]:
             link = footer.split(f'href="{url}" target="_blank" rel="noopener noreferrer">', 1)[1].split("</a>", 1)[0]
@@ -973,14 +1066,18 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
                 response = client.get(f'/demo_{role}')
                 self.assertEqual(response.status_code, 200)
                 html = response.get_data(as_text=True)
-                self.assertEqual(html.count('<details class="demo-action">'), 4)
-                self.assertNotIn('history.back()', html)
-                self.assertIn(f'href="/demo_{role}" aria-current="page"', html)
-                self.assertIn('class="demo-home-link" href="/"', html)
-                self.assertIn('/static/role-demos.js', html)
-        with client.get('/static/role-demos.js') as response:
+                self.assertIn('id="demo-workspace-role"', html)
+                self.assertIn(f'value="/demo_{role}" selected', html)
+                self.assertIn('<option value="/demo_resident"', html)
+                self.assertIn('<option value="/demo_admin"', html)
+                self.assertIn('<option value="/demo_guard"', html)
+                self.assertIn('<option value="/demo_business"', html)
+                self.assertIn('href="/">Back to Urvoic</a>', html)
+                self.assertIn('/static/demo-workspace.js', html)
+                self.assertIn("connect-src 'none'", response.headers["Content-Security-Policy"])
+        with client.get('/static/demo-workspace.js') as response:
             self.assertEqual(response.status_code, 200)
-            self.assertNotIn('fetch(', response.get_data(as_text=True))
+            self.assertIn('Never fall through to native fetch', response.get_data(as_text=True))
 
     def test_society_picker_matches_registered_society_and_exposes_listbox(self):
         client = app.test_client()
@@ -1088,6 +1185,10 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
                 ids = {v['id'] for v in rows}
                 self.assertTrue({still_recent, recently_denied, pending, preapproved}.issubset(ids))
                 self.assertTrue({closed, declined}.isdisjoint(ids))
+            recent_log = {v['id']: v for v in resident.get('/api/visitor-log').get_json()['visitors']}
+            self.assertEqual(recent_log[recently_denied]['decision_at'], '2027-01-15T14:15:00+00:00')
+            self.assertIsNone(recent_log[pending]['decision_at'])
+            self.assertTrue({closed, declined}.isdisjoint(recent_log))
             self.assertEqual(guard.post(f'/api/guard/visitor-checkin/{closed}').status_code, 404)
             inside = {v['id'] for v in guard.get('/api/visitors/inside').get_json()['visitors_inside']}
             self.assertIn(still_recent, inside)
@@ -1128,7 +1229,7 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
         try:
             payload = dict(visitor_name='Sample visitor', visitor_phone='1111111111', flat_number=' a-102 ')
             self.assertEqual(guard.post('/api/visitor-log', json=payload).status_code, 409)
-            for bad in ('admin_a', 'res_b'):
+            for bad in ('res_b',):
                 self.assertEqual(guard.post('/api/visitor-log', json={**payload, 'resident_id': self.ids[bad]}).status_code, 404)
             created = guard.post('/api/visitor-log', json={**payload, 'resident_id': self.ids['res_a']})
             self.assertEqual(created.status_code, 200)
@@ -1157,6 +1258,32 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
         finally:
             for sock in (gs, rs, osock, ads, fs):
                 sock.disconnect()
+
+    def test_guard_can_send_visitor_request_to_admin_as_flat_host(self):
+        guard, admin, ordinary_resident = (app.test_client() for _ in range(3))
+        for client, email in ((guard, 'guard_a'), (admin, 'admin_a'), (ordinary_resident, 'res_a')):
+            self.assertEqual(self.login_as(client, email + '@test.com').status_code, 200)
+        with app.app_context():
+            db.session.get(User, self.ids['admin_a']).flat_number = ' 1234 '
+            db.session.get(User, self.ids['res_a']).flat_number = '1234'
+            db.session.commit()
+        candidates = guard.get('/api/guard/residents').get_json()['residents']
+        self.assertIn('admin', [r['role'] for r in candidates if r['id'] == self.ids['admin_a']])
+        with patch('app.notify_visitor_host') as emit:
+            result = guard.post('/api/visitor-log', json={'visitor_name':'QA synthetic visitor', 'visitor_phone':'0000000000',
+                               'flat_number':' 1234 ', 'resident_id':self.ids['admin_a']})
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(emit.call_args.args[0].resident_id, self.ids['admin_a'])
+        visit_id = result.get_json()['visitor_id']
+        self.assertTrue(any(x['type'] == 'visitor_permission' for x in admin.get('/api/notifications').get_json()['notifications']))
+        self.assertFalse(any(x['type'] == 'visitor_permission' for x in ordinary_resident.get('/api/notifications').get_json()['notifications']))
+        pending = admin.get('/api/visitors/pending').get_json()['pending_visitors']
+        self.assertTrue(next(x for x in pending if x['id'] == visit_id)['can_decide_as_host'])
+        path = f'/api/visitor-log/{visit_id}/permission'
+        self.assertEqual(ordinary_resident.post(path, json={'action':'deny'}).status_code, 404)
+        self.assertEqual(admin.post('/api/visitors/approve', json={'visitor_id':visit_id}).status_code, 403)
+        self.assertEqual(admin.post(path, json={'action':'allow'}).status_code,200)
+        self.assertEqual(guard.post('/api/visitors/mark-entry', json={'visitor_id':visit_id}).status_code, 200)
 
     def test_offline_payment_proof_is_private_and_requires_admin_review(self):
         admin, resident, other, guard = (app.test_client() for _ in range(4))

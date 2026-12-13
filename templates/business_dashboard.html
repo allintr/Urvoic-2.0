@@ -4,6 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {% if demo_role %}{% include '_demo_workspace_head.html' %}{% endif %}
     <title>Business Dashboard | Urvoic</title>
     
     <link rel="stylesheet" href="/static/business_dashboard.css?v=platform-billing-1">
@@ -21,12 +22,13 @@
     <link rel="stylesheet" href="/static/authenticated-workspace.css?v=1">
     <script src="/static/workspace.js?v=2" defer></script>
 </head>
-<body class="urvoic-dashboard workspace workspace--business">
+<body class="urvoic-dashboard workspace workspace--business{% if demo_role %} workspace--demo{% endif %}">
 <script>
     window.currentUserId = {{ current_user_id|tojson }};
 </script>
 
 <div id="toastContainer" class="toast-container"></div>
+{% if demo_role %}{% include '_demo_workspace_toolbar.html' %}{% endif %}
 
 <nav class="sidebar-nav" id="sidebar-nav" aria-label="Workspace navigation">
     <div class="workspace-brand"><img src="/static/urvoic-mark.png" alt="" width="38" height="38"><span>Urvoic<small>Business</small></span></div>

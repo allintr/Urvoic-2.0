@@ -398,6 +398,7 @@
                     }
                     const detail = document.createElement('p');
                     detail.className = 'notification-entry__body';
+                    if (item.type === 'shift_report') detail.classList.add('notification-entry__body--shift');
                     detail.textContent = item.message;
                     const actions = document.createElement('div');
                     actions.className = 'notification-entry__actions';
@@ -405,12 +406,14 @@
                     const chatAlert = ['chat_join_request', 'chat_join_approved'].includes(item.type);
                     const accountRequest = item.type === 'society_application';
                     const businessBill = item.type === 'business_platform_bill';
-                    const visitorRequest = item.type === 'visitor_permission' && residentDashboard;
+                    const visitorRequest = item.type === 'visitor_permission' && (residentDashboard || adminDashboard);
                     const proofAlert = (item.type === 'payment_proof_received' && adminDashboard) ||
                         (item.type === 'payment_proof_reviewed' && residentDashboard);
-                    const open = proofAlert && typeof window.showPaymentsPage === 'function'
+                    const shiftAlert = item.type === 'shift_report' && adminDashboard && Number.isSafeInteger(item.report_id) && item.report_id > 0;
+                    const open = shiftAlert && typeof window.showShiftReportsPage === 'function'
+                        ? () => window.showShiftReportsPage(item.report_id) : proofAlert && typeof window.showPaymentsPage === 'function'
                         ? window.showPaymentsPage : visitorRequest && typeof window.showVisitorLogPage === 'function'
-                        ? window.showVisitorLogPage : chatAlert && typeof window.showResidentsChatPage === 'function'
+                        ? () => window.showVisitorLogPage(adminDashboard) : chatAlert && typeof window.showResidentsChatPage === 'function'
                         ? window.showResidentsChatPage
                         : accountRequest && typeof window.showManageMembersPage === 'function'
                             ? () => window.showManageMembersPage(/security guard/i.test(item.message) ? 'guards' : 'residents')
@@ -420,7 +423,7 @@
                         const linkButton = document.createElement('button');
                         linkButton.type = 'button';
                         linkButton.className = 'btn-secondary notification-open-btn';
-                        linkButton.textContent = proofAlert ? 'Open payments' : visitorRequest ? 'Open visitor requests' : chatAlert ? 'Open chat groups' : businessBill ? 'View platform bills' : 'Review in Members';
+                        linkButton.textContent = shiftAlert ? 'View shift report' : proofAlert ? 'Open payments' : visitorRequest ? 'Open visitor requests' : chatAlert ? 'Open chat groups' : businessBill ? 'View platform bills' : 'Review in Members';
                         linkButton.addEventListener('click', () => {
                             panel.classList.remove('active');
                             document.getElementById('notificationOverlay')?.classList.remove('active');

@@ -2379,7 +2379,29 @@ def get_notifications():
     visible = Notification.query.filter_by(user_id=current_user.id).filter(db.or_(
         Notification.notification_type.notin_(VISITOR_NOTICE_TYPES), Notification.related_id.in_(active_ids)
     ))
+    if current_user.role != 'admin' or not current_user.society_name:
+        visible = visible.filter(Notification.notification_type != 'shift_report')
+    else:
+        visible = visible.filter(db.or_(Notification.notification_type != 'shift_report',
+                                       Notification.society_name == current_user.society_name))
     notifications = visible.order_by(Notification.created_at.desc()).limit(50).all()
+    shift_ids = [n.related_id for n in notifications if n.notification_type == 'shift_report' and n.related_id]
+    shift_reports = {}
+    if shift_ids:
+        shift_reports = {r.id: r for r in ShiftReport.query.filter(
+            ShiftReport.society_name == current_user.society_name, ShiftReport.id.in_(shift_ids)).all()}
+
+    def notice_payload(n):
+        report = shift_reports.get(n.related_id) if n.notification_type == 'shift_report' else None
+        return {
+            'id': n.id,
+            'title': n.title,
+            'message': shift_notification_message(report) if report else n.message,
+            'type': n.notification_type,
+            'is_read': n.is_read,
+            'created_at': api_timestamp(n.created_at),
+            **({'report_id': report.id} if report else {})
+        }
 
     role_notice = unread_role_change(current_user)
     notice = {'id': role_notice.id, 'title': role_notice.title, 'message': role_notice.message} if role_notice else None
@@ -2388,14 +2410,7 @@ def get_notifications():
         'role': current_user.role,
         'role_change': notice,
         'admin_promotion': notice if current_user.role == 'admin' else None,
-        'notifications': [{
-            'id': n.id,
-            'title': n.title,
-            'message': n.message,
-            'type': n.notification_type,
-            'is_read': n.is_read,
-            'created_at': api_timestamp(n.created_at) if n.created_at else None
-        } for n in notifications],
+        'notifications': [notice_payload(n) for n in notifications],
         'unread_count': visible.filter_by(is_read=False).count()
     })
 
@@ -2418,9 +2433,16 @@ def mark_all_notifications_read():
     return jsonify({'success': True})
 
 
+def is_selected_visitor_host(visitor, user):
+    flat = (user.flat_number or '').strip().upper()
+    return (is_household_user(user) and user.is_approved and bool(flat)
+            and visitor.resident_id == user.id and visitor.society_name == user.society_name
+            and (visitor.flat_number or '').strip().upper() == flat)
+
+
 def visitor_hosts(society_name, flat_number):
     return User.query.filter(
-        User.society_name == society_name, User.user_type == 'resident', User.role == 'resident',
+        User.society_name == society_name, User.user_type == 'resident', User.role.in_(('resident', 'admin')),
         User.is_approved.is_(True), func.upper(func.trim(User.flat_number)) == flat_number
     )
 
@@ -2458,15 +2480,15 @@ def create_visitor_log():
     candidates = visitor_hosts(current_user.society_name, flat)
     if host_id is not None:
         if type(host_id) is not int or host_id <= 0:
-            return jsonify({'success': False, 'message': 'Select a valid resident'}), 400
+            return jsonify({'success': False, 'message': 'Select a valid host'}), 400
         host = candidates.filter(User.id == host_id).first()
     else:
         matches = candidates.limit(2).all()
         if len(matches) > 1:
-            return jsonify({'success': False, 'message': 'Select which resident should approve this visitor'}), 409
+            return jsonify({'success': False, 'message': 'Select which host should approve this visitor'}), 409
         host = matches[0] if matches else None
     if not host:
-        return jsonify({'success': False, 'message': 'No matching approved resident for this flat'}), 404
+        return jsonify({'success': False, 'message': 'No matching approved host for this flat'}), 404
 
     visitor = VisitorLog(
         visitor_name=name.strip(), visitor_phone=phone.strip(),
@@ -2482,7 +2504,7 @@ def create_visitor_log():
     queue_visitor_permission(visitor, host)
     log_activity('Visitor Entry', f'Guard logged a visitor for flat {flat}', current_user)
     notify_visitor_host(visitor)
-    return jsonify({'success': True, 'message': 'Permission request sent to the selected resident', 'visitor_id': visitor.id})
+    return jsonify({'success': True, 'message': 'Permission request sent to the selected host', 'visitor_id': visitor.id})
 
 
 @app.route('/api/visitor-log/<int:visitor_id>/ask-permission', methods=['POST'])
@@ -2504,14 +2526,14 @@ def ask_visitor_permission(visitor_id):
         matches = candidates.limit(2).all()
         host = matches[0] if len(matches) == 1 else None
     if not host:
-        return jsonify({'success': False, 'message': 'No eligible resident is assigned. Register the visitor with the correct resident.'}), 409
+        return jsonify({'success': False, 'message': 'No eligible host is assigned. Register the visitor with the correct host.'}), 409
     visitor.resident_id = host.id
     visitor.permission_status = 'pending'
     visitor.status = 'permission_requested'
     queue_visitor_permission(visitor, host)
-    log_activity('Permission Request', 'Guard asked a resident to approve a visitor', current_user)
+    log_activity('Permission Request', 'Guard asked the selected host to approve a visitor', current_user)
     notify_visitor_host(visitor)
-    return jsonify({'success': True, 'message': 'Permission request sent to the selected resident'})
+    return jsonify({'success': True, 'message': 'Permission request sent to the selected host'})
 
 
 @app.route('/api/visitor-log', methods=['GET'])
@@ -2558,6 +2580,7 @@ def get_visitor_logs():
             'guard_name': v.guard_name,
             'status': v.status,
             'permission_status': v.permission_status,
+            'decision_at': api_timestamp(v.decision_at),
             'entry_time': api_timestamp(v.entry_time) if v.entry_time else None,
             'exit_time': api_timestamp(v.exit_time) if v.exit_time else None,
             'is_pre_approved_service': v.is_pre_approved_service,
@@ -2581,9 +2604,7 @@ def decide_visitor_permission(visitor_id, action):
     if not is_household_user(current_user):
         return jsonify({'success': False, 'message': 'Unauthorized'}), 403
     visitor = db.session.get(VisitorLog, visitor_id, with_for_update=True)
-    if (not can_view_visitor(visitor) or visitor.resident_id != current_user.id
-            or (visitor.flat_number or '').strip().upper() != (current_user.flat_number or '').strip().upper()
-            or (visitor.guard_id is not None and current_user.role != 'resident')):
+    if not can_view_visitor(visitor) or not is_selected_visitor_host(visitor, current_user):
         return jsonify({'success': False, 'message': 'Visitor not found'}), 404
 
     if visitor.is_pre_approved or visitor.permission_status != 'pending':
@@ -2607,7 +2628,7 @@ def decide_visitor_permission(visitor_id, action):
                                  related_id=visitor.id, is_read=False).update({'is_read': True})
     db.session.commit()
     
-    log_activity('Visitor Permission', "Resident approved a visitor" if action == 'allow' else "Resident declined a visitor", current_user)
+    log_activity('Visitor Permission', "Selected host approved a visitor" if action == 'allow' else "Selected host declined a visitor", current_user)
     
     if visitor.guard_id:
         socketio.emit('visitor_permission_update', {
@@ -2780,6 +2801,39 @@ def delete_vehicle(vehicle_id):
     })
 
 
+def shift_ist_label(value):
+    if value is None:
+        return 'Not recorded'
+    value = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+    return value.astimezone(SOCIETY_IST).strftime('%d %b, %I:%M %p').lstrip('0')
+
+
+def shift_notification_message(report):
+    return (f"{report.guard_name or 'Guard'} · Shift {report.shift_date}\n"
+            f"Start: {shift_ist_label(report.shift_start_time)} · End: {shift_ist_label(report.shift_end_time)} (IST)\n"
+            f"Visitors: {report.total_visitors or 0} · "
+            f"{'Gate events noted' if (report.incidents or '').strip() else 'No gate events reported'}")
+
+
+def shift_report_payload(report):
+    start, end = report.shift_start_time, report.shift_end_time
+    elapsed_minutes = int((end - start).total_seconds() // 60) if start and end and end > start else None
+    return {
+        'id': report.id, 'guard_name': report.guard_name, 'shift_date': report.shift_date,
+        'shift_start_time': api_timestamp(start), 'shift_end_time': api_timestamp(end),
+        'duration_minutes': elapsed_minutes,
+        'total_visitors': report.total_visitors, 'total_service_providers': report.total_service_providers,
+        'incidents': report.incidents, 'notes': report.notes, 'created_at': api_timestamp(report.created_at)
+    }
+
+
+def visible_shift_reports():
+    if current_user.role not in ('guard', 'admin') or not current_user.society_name:
+        return None
+    query = ShiftReport.query.filter_by(society_name=current_user.society_name)
+    return query.filter_by(guard_id=current_user.id) if current_user.role == 'guard' else query
+
+
 @app.route('/api/shift-reports', methods=['POST'])
 @login_required
 def create_shift_report():
@@ -2789,8 +2843,18 @@ def create_shift_report():
             'message': 'Unauthorized'
         }), 403
     
-    data = request.get_json()
-    
+    if not current_user.society_name:
+        return jsonify({'success': False, 'message': 'Join a society before submitting a report'}), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'Enter valid shift report details'}), 400
+    incidents, notes = data.get('incidents') or '', data.get('notes') or ''
+    if any(not isinstance(value, str) or len(value) > 2000 for value in (incidents, notes)):
+        return jsonify({'success': False, 'message': 'Report notes must be 2,000 characters or less'}), 400
+    service_count = data.get('total_service_providers', 0)
+    if type(service_count) is not int or not 0 <= service_count <= 100000:
+        return jsonify({'success': False, 'message': 'Enter a valid service provider count'}), 400
+
     shift_date = data.get('shift_date') or society_today()
     try:
         local_midnight = datetime.strptime(shift_date, '%Y-%m-%d')
@@ -2811,8 +2875,15 @@ def create_shift_report():
     if shift_start is not None and shift_end <= shift_start:
         return jsonify({'success': False, 'message': 'Choose an end time after the start time'}), 400
 
-    visitors_count = VisitorLog.query.filter_by(guard_id=current_user.id, society_name=current_user.society_name).filter(
-        VisitorLog.created_at >= start_utc, VisitorLog.created_at < end_utc).count()
+    visits = VisitorLog.query.filter_by(guard_id=current_user.id, society_name=current_user.society_name)
+    if shift_start is not None:
+        # Snapshot actual check-ins during the submitted shift, including overnight shifts.
+        checked_in = func.coalesce(VisitorLog.guard_check_in_time, VisitorLog.entry_time)
+        visits = visits.filter(checked_in >= shift_start, checked_in < shift_end)
+    else:
+        # Older callers supplied only a report date and used the local day's visitor records.
+        visits = visits.filter(VisitorLog.created_at >= start_utc, VisitorLog.created_at < end_utc)
+    visitors_count = visits.count()
 
     report = ShiftReport(
         guard_id=current_user.id,
@@ -2822,9 +2893,9 @@ def create_shift_report():
         shift_start_time=shift_start,
         shift_end_time=shift_end,
         total_visitors=visitors_count,
-        total_service_providers=data.get('total_service_providers', 0),
-        incidents=data.get('incidents'),
-        notes=data.get('notes')
+        total_service_providers=service_count,
+        incidents=incidents.strip(),
+        notes=notes.strip()
     )
     
     db.session.add(report)
@@ -2838,23 +2909,18 @@ def create_shift_report():
         is_approved=True
     ).all()
     
+    report_id = report.id
+    notice_message = shift_notification_message(report)
     for admin in admins:
-        create_notification(
-            user_id=admin.id,
-            title='New Shift Report Submitted',
-            message=f"Guard {current_user.full_name} has submitted a shift report for {shift_date}. Total visitors: {visitors_count}. Incidents: {data.get('incidents') or 'None reported'}",
-            notification_type='shift_report',
-            society_name=current_user.society_name,
-            related_id=report.id
-        )
-    
-    socketio.emit('new_shift_report', {
-        'report_id': report.id,
-        'guard_name': current_user.full_name,
-        'shift_date': shift_date,
-        'total_visitors': visitors_count
-    }, room=f"society_{current_user.society_name}")
-    
+        db.session.add(Notification(
+            user_id=admin.id, title='New Shift Report Submitted', message=notice_message,
+            notification_type='shift_report', society_name=current_user.society_name, related_id=report_id,
+        ))
+    admin_ids = [admin.id for admin in admins]
+    db.session.commit()
+    for admin_id in admin_ids:
+        emit_notification(admin_id, {'type': 'shift_report'})
+
     return jsonify({
         'success': True,
         'message': 'Shift report submitted successfully',
@@ -2865,34 +2931,25 @@ def create_shift_report():
 @app.route('/api/shift-reports', methods=['GET'])
 @login_required
 def get_shift_reports():
-    if current_user.role not in ['guard', 'admin']:
-        return jsonify({
-            'success': False,
-            'message': 'Unauthorized'
-        }), 403
-    
-    query = ShiftReport.query.filter_by(society_name=current_user.society_name)
-    
-    if current_user.role == 'guard':
-        query = query.filter_by(guard_id=current_user.id)
-    
-    reports = query.order_by(ShiftReport.created_at.desc()).all()
-    
-    return jsonify({
-        'success': True,
-        'reports': [{
-            'id': r.id,
-            'guard_name': r.guard_name,
-            'shift_date': r.shift_date,
-            'shift_start_time': api_timestamp(r.shift_start_time) if r.shift_start_time else None,
-            'shift_end_time': api_timestamp(r.shift_end_time) if r.shift_end_time else None,
-            'total_visitors': r.total_visitors,
-            'total_service_providers': r.total_service_providers,
-            'incidents': r.incidents,
-            'notes': r.notes,
-            'created_at': api_timestamp(r.created_at) if r.created_at else None
-        } for r in reports]
-    })
+    query = visible_shift_reports()
+    if query is None:
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    query = query.order_by(ShiftReport.created_at.desc(), ShiftReport.id.desc())
+    if request.args.get('limit'):
+        query = query.limit(max(1, min(request.args.get('limit', default=30, type=int), 50)))
+    return jsonify({'success': True, 'reports': [shift_report_payload(r) for r in query.all()]})
+
+
+@app.route('/api/shift-reports/<int:report_id>', methods=['GET'])
+@login_required
+def get_shift_report(report_id):
+    query = visible_shift_reports()
+    if query is None:
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    report = query.filter_by(id=report_id).first()
+    if report is None:
+        return jsonify({'success': False, 'message': 'Shift report not found'}), 404
+    return jsonify({'success': True, 'report': shift_report_payload(report)})
 
 
 @app.route('/api/business/societies', methods=['POST'])
@@ -3455,7 +3512,7 @@ def admin_create_bill():
     recipient_id = data.get('recipient_id')
     if recipient_id is not None:
         if type(recipient_id) is not int:
-            return jsonify({'success': False, 'message': 'Select a valid resident'}), 400
+            return jsonify({'success': False, 'message': 'Select a valid host'}), 400
         residents = residents.filter_by(id=recipient_id)
     recipients = residents.all()
     if not recipients:
@@ -4084,6 +4141,7 @@ def get_pending_visitors_admin():
             'purpose': v.purpose,
             'flat_number': v.flat_number,
             'resident_approval_required': v.guard_id is not None,
+            'can_decide_as_host': is_selected_visitor_host(v, current_user),
             'permission_status': v.permission_status,
             'entry_time': api_timestamp(v.entry_time) if v.entry_time else None,
             'created_at': api_timestamp(v.created_at) if v.created_at else None
@@ -4094,6 +4152,7 @@ def get_pending_visitors_admin():
             'purpose': v.purpose,
             'flat_number': v.flat_number,
             'resident_approval_required': v.guard_id is not None,
+            'can_decide_as_host': is_selected_visitor_host(v, current_user),
             'entry_time': api_timestamp(v.entry_time) if v.entry_time else None
         } for v in pending]
     })
@@ -5075,21 +5134,54 @@ def emit_notification(user_id, notification_data):
     socketio.emit('notification', notification_data, room=f"user_{user_id}")
 
 
+DEMO_ROLES = {'resident': (901, 'Demo Resident'), 'admin': (902, 'Demo Admin'),
+              'guard': (903, 'Demo Guard'), 'business': (904, 'Demo Business')}
+
+
+def render_role_demo(role):
+    demo_id, name = DEMO_ROLES[role]
+    profile = {
+        'id': demo_id, 'role': role, 'user_type': 'business' if role == 'business' else 'resident',
+        'is_approved': True, 'full_name': name, 'email': role + '@example.test',
+        'society_name': 'Maple Grove Society', 'phone': '', 'profile_photo': None,
+        'flat_number': 'A-204' if role == 'resident' else 'QA-1234' if role == 'admin' else '',
+        'bio': '',
+    }
+    if role == 'business':
+        profile.update(business_name='Maple Grove Repairs', business_category='Home maintenance',
+                       service_hours='9:00 AM – 6:00 PM', business_address='Unit 2, Maple Grove',
+                       business_description='Sample plumbing and electrical services.', flat_number='Unit 2')
+    html = render_template(f'demo_{role}.html', user=profile, demo_role=role,
+                           demo_profile=profile, current_user_id=demo_id)
+    response = app.make_response(html)
+    # Do not let a real signed-in browser send application requests from a public demo.
+    response.headers['Content-Security-Policy'] = (
+        "default-src 'none'; script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; "
+        "connect-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+    )
+    return response
+
+
 @app.route('/demo_resident')
 def demo_resident():
-    return render_template('demo_resident.html')
+    return render_role_demo('resident')
+
 
 @app.route('/demo_admin')
 def demo_admin():
-    return render_template('demo_admin.html')
+    return render_role_demo('admin')
+
 
 @app.route('/demo_guard')
 def demo_guard():
-    return render_template('demo_guard.html')
+    return render_role_demo('guard')
+
 
 @app.route('/demo_business')
 def demo_business():
-    return render_template('demo_business.html')
+    return render_role_demo('business')
+
 
 @app.route('/api/visitors', methods=['POST'])
 @login_required

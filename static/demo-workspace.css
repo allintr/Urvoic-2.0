@@ -1,0 +1,49 @@
+.workspace--demo .demo-workspace-strip {
+    position: fixed;
+    z-index: 850;
+    right: 16px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    max-width: calc(100vw - 32px);
+    padding: 10px 14px;
+    color: #174538;
+    background: #effcf5;
+    border: 1px solid #b6ddcb;
+    border-radius: 12px;
+    box-shadow: 0 6px 22px #15453020;
+    font: 500 12px/1.35 system-ui, sans-serif;
+}
+.demo-workspace-strip > div, .demo-workspace-strip nav, .demo-workspace-strip label {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+}
+.demo-workspace-strip strong {
+    background: #d6efe2;
+    color: #104e3b;
+    border-radius: 6px;
+    padding: 3px 7px;
+}
+.demo-workspace-strip :is(button, select) {
+    appearance: auto;
+    background: #fff;
+    border: 1px solid #a8cdbd;
+    border-radius: 6px;
+    color: inherit;
+    font: inherit;
+    min-height: 32px;
+    padding: 3px 6px;
+}
+.demo-workspace-strip a { color: #14604a; font-weight: 650; text-decoration: underline; }
+.workspace--demo { padding-bottom: 82px; }
+.workspace--demo:has(.notification-panel.active, .sidebar.active, .modal-overlay.active, dialog[open]) .demo-workspace-strip { visibility: hidden; }
+@media (max-width: 600px) {
+    .workspace--demo .demo-workspace-strip { left: 8px; right: 8px; bottom: max(8px, env(safe-area-inset-bottom)); max-width: none; }
+    .workspace--demo { padding-bottom: 116px; }
+    .demo-workspace-strip :is(button, select) { min-height: 40px; }
+}

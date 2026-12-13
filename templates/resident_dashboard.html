@@ -5,30 +5,32 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {% if demo_role %}{% include '_demo_workspace_head.html' %}{% endif %}
     <title>{{ user.society_name or "Society" }} | Urvoic</title>
     <link rel="stylesheet" href="/static/resident_dashboard.css?v=workspace-1">
     <script src="/static/workspace-icons.js?v=1" defer></script>
-    <script src="https://checkout.razorpay.com/v1/checkout.js" defer></script>
-    <script src="/static/vendor/socket.io-4.8.1.min.js" defer></script>
+    {% if not demo_role %}<script src="https://checkout.razorpay.com/v1/checkout.js" defer></script>{% endif %}
+    {% if not demo_role %}<script src="/static/vendor/socket.io-4.8.1.min.js" defer></script>{% endif %}
     <script src="/static/urvoic-chat.js?v=1" defer></script>
     <link rel="stylesheet" href="/static/urvoic-dialog.css?v=1">
     <script src="/static/urvoic-dialog.js?v=1" defer></script>
-    <script src="/static/resident_dashboard.js?v=urvoic-rating-once-1" defer></script>
+    <script src="/static/resident_dashboard.js?v=visit-history-1" defer></script>
     <link rel="stylesheet" href="/static/dashboard-interactions.css?v=notice-layout-1">
     <script src="/static/dashboard-interactions.js?v=urvoic-rating-once-1" defer></script>
     <link rel="icon" href="/static/urvoic-mark.png">
     <link rel="stylesheet" href="/static/workspace.css">
-    <link rel="stylesheet" href="/static/resident-workspace.css?v=payment-proof-1">
+    <link rel="stylesheet" href="/static/resident-workspace.css?v=visit-history-1">
     <link rel="stylesheet" href="/static/authenticated-workspace.css?v=1">
     <script src="/static/workspace.js?v=2" defer></script>
     <link rel="stylesheet" href="/static/urvoic-chat.css?v=1">
 </head>
-<body class="urvoic-dashboard workspace workspace--resident" data-account-role="{{ user.role }}">
+<body class="urvoic-dashboard workspace workspace--resident{% if demo_role %} workspace--demo{% endif %}" data-account-role="{{ user.role }}">
 <script>
     window.currentUserId = {{ current_user_id|tojson }};
 </script>
 
 <div id="toastContainer" class="toast-container"></div>
+{% if demo_role %}{% include '_demo_workspace_toolbar.html' %}{% endif %}
 
 <nav class="sidebar-nav" id="sidebar-nav" aria-label="Workspace navigation">
     <div class="workspace-brand"><img src="/static/urvoic-mark.png" alt="" width="38" height="38"><span>Urvoic<small>Resident</small></span></div>
@@ -308,11 +310,11 @@
                 </section>
               </div>
               <section class="resident-view-panel resident-view-wide">
-              <h2 class="feed-title">Visitor History</h2><p>Visitor entries expire 24 hours after check-in.</p>
-              
-              <div class="item-grid" id="visitor-history-grid">
-                  <p style="text-align:center;color:#999;padding:20px;">Loading visitor history...</p>
-              </div>
+              <h2 class="feed-title" id="visitor-history-heading">Visitor History</h2>
+              <p class="resident-visit-retention">Visitor entries expire 24 hours after check-in.</p>
+              <ul class="resident-visit-history" id="visitor-history-grid" aria-labelledby="visitor-history-heading" role="list">
+                  <li class="resident-visit-empty">Loading visitor history…</li>
+              </ul>
               </section>
           </div>
       </main>

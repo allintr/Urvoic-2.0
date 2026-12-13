@@ -114,3 +114,21 @@
  .workspace .command-search input{flex:1;width:auto}
  .workspace .page-header{padding:12px;gap:9px}
 }
+
+/* Admin shift reports */
+.notification-entry__body--shift { white-space: pre-line; }
+.admin-shift-reports-list { display: grid; gap: 12px; }
+.admin-shift-report { border: 1px solid #d6e5dd; border-radius: 12px; background: #fff; min-width: 0; }
+.admin-shift-report summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 14px; cursor: pointer; color: #163a2e; }
+.admin-shift-report summary::after { content: '+'; display: inline-block; font-weight: 700; margin-inline-start: auto; }
+.admin-shift-report[open] summary::after { content: '−'; }
+.admin-shift-report summary small { display: block; margin-top: 4px; color: #506a5e; }
+.admin-shift-report__summary-time { font-size: .83rem; color: #3d5c50; }
+.admin-shift-report__details { padding: 0 14px 14px; overflow-wrap: anywhere; }
+.admin-shift-report__details dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 144px), 1fr)); gap: 8px; margin: 0; }
+.admin-shift-report__details dl > div { background: #f0f7f3; border-radius: 8px; padding: 9px 11px; }
+.admin-shift-report__details dt { color: #4b665a; font-size: .8rem; }
+.admin-shift-report__details dd { margin: 3px 0 0; color: #18392d; font-weight: 650; }
+.admin-shift-report__details section { margin-top: 14px; }
+.admin-shift-report__details h3 { margin: 0 0 4px; font-size: .91rem; color: #18392d; }
+.admin-shift-report__details p { white-space: pre-wrap; margin: 0; line-height: 1.5; }

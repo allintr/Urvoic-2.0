@@ -131,3 +131,59 @@
 .resident-payment-proof-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .resident-payment-proof-open { min-height: 42px; font-size: .84rem; }
 .resident-payment-proof-feedback:empty { display: none; }
+
+/* Visitor history: permission status stays distinct from the actual arrival. */
+.resident-visit-retention { margin: 4px 0 14px; color: #526861; font-size: .86rem; }
+.resident-visit-history { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; }
+.resident-visit-empty { padding: 14px; color: #526861; font-size: .9rem; }
+.resident-visit {
+  --visit-tone: #445c53;
+  --visit-accent: #6c877c;
+  --visit-tint: #edf3f0;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 12px;
+  border: 1px solid #d9e5df;
+  border-inline-start: 3px solid var(--visit-accent);
+  border-radius: 12px;
+  background: #fff;
+}
+.resident-visit--denied { --visit-tone: #8e2e32; --visit-accent: #bc5158; --visit-tint: #fcebec; }
+.resident-visit--allowed { --visit-tone: #11633f; --visit-accent: #359069; --visit-tint: #e4f5eb; }
+.resident-visit--scheduled { --visit-tone: #204b87; --visit-accent: #557fbe; --visit-tint: #e9f0ff; }
+.resident-visit__initial {
+  display: grid;
+  place-items: center;
+  min-height: 36px;
+  border-radius: 10px;
+  background: var(--visit-tint);
+  color: var(--visit-tone);
+  font-size: .9rem;
+  font-weight: 700;
+}
+.resident-visit__details { min-width: 0; overflow-wrap: anywhere; }
+.resident-visit__details strong { display: block; color: #172e25; font-size: .95rem; line-height: 1.25; }
+.resident-visit__purpose { display: block; margin-top: 3px; color: #364e44; font-size: .81rem; }
+.resident-visit__details p { margin: 4px 0 0; color: #526861; font-size: .78rem; line-height: 1.4; }
+.resident-visit__status {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--visit-tint);
+  color: var(--visit-tone);
+  font-size: .72rem;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.resident-visit__status svg { flex: none; }
+@media (max-width: 380px) {
+  .resident-visit { grid-template-columns: 32px minmax(0, 1fr); gap: 7px 8px; }
+  .resident-visit__initial { min-height: 32px; }
+  .resident-visit__status { grid-column: 2; }
+}
