@@ -1,11 +1,8 @@
 // JavaScript file for Urvoic platform
 
-const pageData = window.UrvoicInfoPages;
-
 // --- View and Panel Elements ---
 const landingView = document.getElementById('landing-view');
 const loginView = document.getElementById('login-view');
-const infoView = document.getElementById('info-view');
 const appSidebar = document.getElementById('appSidebar');
 const sidebarOverlay = document.getElementById('sidebarOverlay');
 const notificationPanel = document.getElementById('notificationPanel');
@@ -40,7 +37,6 @@ function closeAllPanels() {
 function hideAllViews() {
   landingView.classList.remove('active-view');
   loginView.classList.remove('active-view');
-  infoView.classList.remove('active-view');
 }
 
 function navigateToLogin(mode, type) {
@@ -57,19 +53,6 @@ function navigateToHome() {
   hideAllViews();
   landingView.classList.add('active-view');
   window.scrollTo(0, 0);
-}
-
-function navigateToInfo(pageKey) {
-  closeAllPanels();
-  hideAllViews();
-  const data = pageData[pageKey];
-  if (data) {
-    document.getElementById('pageTitle').innerText = data.title;
-    document.getElementById('pageSubtitle').innerText = data.subtitle;
-    document.getElementById('pageContent').innerHTML = data.content;
-    infoView.classList.add('active-view');
-    window.scrollTo(0, 0);
-  }
 }
 
 function focusSearch() {
@@ -703,8 +686,6 @@ function handleHistoryNavigation(viewState) {
         } else {
             showLoginViewInternal();
         }
-    } else if (viewState === 'info') {
-        showInfoViewInternal();
     }
 }
 
@@ -748,13 +729,6 @@ function showLoginViewInternal() {
     window.scrollTo(0, 0);
 }
 
-function showInfoViewInternal() {
-    closeAllPanels();
-    hideAllViews();
-    infoView.classList.add('active-view');
-    window.scrollTo(0, 0);
-}
-
 const originalNavigateToLogin = navigateToLogin;
 navigateToLogin = function(mode, type, allowResume = true) {
     const resume = document.body.dataset.resumeDashboard;
@@ -775,21 +749,6 @@ const originalNavigateToHome = navigateToHome;
 navigateToHome = function() {
     navigateToHomeInternal();
     pushHistoryState('landing');
-};
-
-const originalNavigateToInfo = navigateToInfo;
-navigateToInfo = function(pageKey) {
-    closeAllPanels();
-    hideAllViews();
-    const data = pageData[pageKey];
-    if (data) {
-        document.getElementById('pageTitle').innerText = data.title;
-        document.getElementById('pageSubtitle').innerText = data.subtitle;
-        document.getElementById('pageContent').innerHTML = data.content;
-        infoView.classList.add('active-view');
-        pushHistoryState('info');
-        window.scrollTo(0, 0);
-    }
 };
 
 // --- Society Search ---
@@ -943,6 +902,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const authAction = Boolean(verifyAction || resetAction);
     if (params.get('signin') === '1' || authAction) {
       navigateToLogin('signin', 'resident', !authAction);
+    } else if (params.get('signup') === '1') {
+      navigateToLogin('signup', 'resident');
     }
     if (verifyAction) openVerificationDialog();
     if (resetAction) showForgotPasswordModal('', fragment.get('recovery') || '');

@@ -980,36 +980,9 @@ body {
 }
 
 /* Founder Section Styles */
-.founder-section {
-  margin-top: 30px;
-  text-align: center;
-  border-top: 1px solid var(--glass);
-  padding-top: 30px;
-}
 
-.founder-img {
-  width: 100px;
-  height: 100px;
-  border-radius: 50%;
-  object-fit: cover;
-  border: 3px solid var(--brand);
-  margin-bottom: 12px;
-  box-shadow: 0 6px 18px rgba(0, 182, 122, 0.1);
-}
 
-.founder-name {
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--dark);
-  margin: 0;
-}
 
-.founder-role {
-  font-size: 15px;
-  color: var(--brand);
-  font-weight: 600;
-  margin: 4px 0 0;
-}
 
 /* FAQ Accordion */
 .faq-item {

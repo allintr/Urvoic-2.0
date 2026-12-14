@@ -555,10 +555,6 @@ body{
 .info-content h3 { margin: 24px 0 12px; font-size: 18px; color: var(--brand); }
 .info-content ul { padding-left: 20px; margin-bottom: 16px; }
 .info-content li { margin-bottom: 8px; }
-.founder-section { margin-top: 30px; text-align: center; border-top: 1px solid var(--glass); padding-top: 30px; }
-.founder-img { width: 100px; height: 100px; border-radius: 50%; object-fit: cover; border: 3px solid var(--brand); margin-bottom: 12px; box-shadow: 0 6px 18px rgba(0, 182, 122, 0.1); }
-.founder-name { font-size: 20px; font-weight: 700; color: var(--dark); margin: 0; }
-.founder-role { font-size: 15px; color: var(--brand); font-weight: 600; margin: 4px 0 0; }
 .faq-item { border-bottom: 1px solid var(--glass); padding: 16px 0; }
 .faq-question { font-weight: 600; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
 .faq-answer { display: none; margin-top: 10px; color: var(--muted); }

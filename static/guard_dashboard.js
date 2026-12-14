@@ -529,7 +529,6 @@ const gateStatusView = document.getElementById('gate-status-view');
 const shiftReportView = document.getElementById('shift-report-view');
 const residentsView = document.getElementById('residents-view');
 const myProfileView = document.getElementById('my-profile-view');
-const infoView = document.getElementById('info-view');
 
 function hideAllViews() {
     allViews.forEach(view => view.classList.remove('active-view'));
@@ -728,7 +727,7 @@ function displayExpectedVisitors(visitors) {
                 <div>
                     <div class="visitor-name">${escapeHtml(vName)}</div>
                     <div class="visitor-detail">Flat ${escapeHtml(v.flat_number)} · ${escapeHtml(v.purpose || 'Visit')}</div>
-                    <div class="visitor-detail">${v.is_pre_approved ? 'Resident pre-approved' : 'Permission received'}${v.expected_time ? ' · ' + escapeHtml(v.expected_time) + ' IST' : ''}</div>
+                    <div class="visitor-detail">${v.is_pre_approved ? 'Pre-approved by host' : 'Permission received'}${v.expected_time ? ' · ' + escapeHtml(v.expected_time) + ' IST' : ''}</div>
                 </div>
             </div>
             <button class="btn-entry" onclick="markVisitorEntry(${Number(v.id)}, this)">Record arrival</button>
@@ -822,21 +821,6 @@ function displayResidentsForGuard(residents) {
 
 
 
-function navigateToInfo(pageKey) {
-    const data = window.UrvoicInfoPages?.[pageKey];
-    if (!data) return;
-    hideAllViews();
-    document.getElementById('pageTitle').textContent = data.title;
-    document.getElementById('pageSubtitle').textContent = data.subtitle;
-    const content = document.createElement('template');
-    content.innerHTML = data.content;
-    // The authenticated workspace need not load the external founder photo.
-    content.content.querySelector('.founder-img')?.remove();
-    document.getElementById('pageContent').replaceChildren(content.content);
-    infoView.classList.add('active-view');
-    window.lucide?.createIcons();
-    window.scrollTo(0, 0);
-}
 // --- REAL-TIME UPDATES ---
 const guardSocket = typeof io === 'function' ? io() : null;
 guardSocket?.on('expected_visitor_added', () => { loadExpectedVisitors(); loadGuardVisitorLog(); });

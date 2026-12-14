@@ -14,7 +14,7 @@
     <script src="/static/urvoic-chat.js?v=1" defer></script>
     <link rel="stylesheet" href="/static/urvoic-dialog.css?v=1">
     <script src="/static/urvoic-dialog.js?v=1" defer></script>
-    <script src="/static/resident_dashboard.js?v=visit-history-1" defer></script>
+    <script src="/static/resident_dashboard.js?v=public-info-2" defer></script>
     <link rel="stylesheet" href="/static/dashboard-interactions.css?v=notice-layout-1">
     <script src="/static/dashboard-interactions.js?v=urvoic-rating-once-1" defer></script>
     {% include '_brand_head.html' %}
@@ -51,7 +51,7 @@
         <button type="button" class="btn-sidebar" onclick="showResidentsChatPage()" data-workspace-view="residents-chat-view"><i data-lucide="messages-square" aria-hidden="true"></i><span>Residents chat</span></button>
         <button type="button" class="btn-sidebar btn-past-activities" onclick="navigateToRecentActivities()" data-workspace-view="past-activities-view"><i data-lucide="activity" aria-hidden="true"></i><span>Recent Activities</span></button>
         <button type="button" class="btn-sidebar btn-recent-activities" onclick="showPastActivitiesPage()"><i data-lucide="history" aria-hidden="true"></i><span>Past Activities</span></button>
-        <button type="button" class="btn-sidebar btn-support" onclick="navigateToInfo('contact')"><i data-lucide="life-buoy" aria-hidden="true"></i><span>Support</span></button>
+        <a class="btn-sidebar btn-support" href="{{ url_for('public_info', info_key='contact') }}"><i data-lucide="life-buoy" aria-hidden="true"></i><span>Support</span></a>
     </div>
     <div class="sidebar-footer">
         <a href="#" class="btn-sidebar btn-logout">
@@ -607,22 +607,6 @@
           </div>
       </main>
   </div> 
-  
-  <div id="info-view" class="view-section">
-      <main class="info-main">
-          <div class="info-container">
-              <div class="info-header">
-                  <h2 class="info-title" id="pageTitle">Page Title</h2>
-                  <div class="info-subtitle" id="pageSubtitle">Subtitle</div>
-              </div>
-              <div class="info-content" id="pageContent">
-                  </div>
-              <div style="margin-top: 30px;">
-                  <button class="btn-primary" onclick="showDashboardPage()">Back to Home</button>
-              </div>
-          </div>
-      </main>
-  </div> 
 
   <div id="service-providers-view" class="view-section">
       <main class="page-main">
@@ -652,7 +636,7 @@
           </div>
       </main>
   </div>
-  
+
   {% include '_footer.html' %}
 
   <dialog class="resident-edit-dialog" id="resident-family-dialog" aria-labelledby="resident-family-title">

@@ -55,6 +55,11 @@ function initChatInput() {
             refreshNotifications();
             if (visitorLogView?.classList.contains('active-view')) loadVisitorLog();
         });
+        socket.on('visitor_arrived', data => {
+            refreshNotifications();
+            if (visitorLogView?.classList.contains('active-view')) loadVisitorLog();
+            showToast(data?.visitor_name ? `Your visitor ${data.visitor_name} has arrived.` : 'Your visitor has arrived.', 'success');
+        });
         socket.on('admin_demotion', refreshNotifications);
         socket.on('connect', refreshNotifications);
         window.urvoicChat.attachSocket(socket);
@@ -574,13 +579,6 @@ if (assignWorkModal) {
         delete assignWorkModal.dataset.businessId;
     });
 }
-const pageData = {
-    about: { title: "About Us", subtitle: "Building better communities together", content: `<p>Urvoic is dedicated to connecting neighbors.</p>` },
-    contact: { title: "Contact Us", subtitle: "We'd love to hear from you", content: `<p>Email us at support@urvoic.com</p>` },
-    help: { title: "Help Center", subtitle: "Frequently Asked Questions", content: `<p>Visit our support portal.</p>` },
-    privacy: { title: "Privacy Policy", subtitle: "Last updated: Nov 2025", content: `<p>Your privacy is important to us.</p>` }
-};
-
 function focusSearch() {
     showAdminDashboardPage();
     const searchInput = document.getElementById('heroSearchInput');
@@ -615,7 +613,6 @@ const paymentsView = document.getElementById('payments-view');
 const residentsChatView = document.getElementById('residents-chat-view');
 const individualChatView = document.getElementById('individual-chat-view'); 
 const myProfileView = document.getElementById('my-profile-view');
-const infoView = document.getElementById('info-view');
 
 function hideAllViews() {
     allViews.forEach(view => view.classList.remove('active-view'));
@@ -1314,6 +1311,35 @@ async function deleteRequest(requestId) {
     })
     .catch(err => showToast('Error deleting request', 'error'));
 }
+
+document.getElementById('admin-visitor-preapproval-form')?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector('[type="submit"]');
+    const feedback = form.querySelector('[role="status"]');
+    button.disabled = true;
+    feedback.textContent = '';
+    try {
+        const payload = Object.fromEntries(new FormData(form));
+        for (const key of Object.keys(payload)) payload[key] = payload[key].trim();
+        const response = await fetch('/api/visitor-log/pre-approve', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(payload),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.success) throw new Error(result.message || 'Could not pre-approve this visitor.');
+        form.reset();
+        feedback.dataset.error = 'false';
+        feedback.textContent = result.message || 'Visitor pre-approved.';
+        loadVisitorLog();
+    } catch (error) {
+        feedback.dataset.error = 'true';
+        feedback.textContent = error instanceof TypeError ? 'Connection error. Please try again.' : error.message;
+    } finally {
+        button.disabled = false;
+    }
+});
 
 function loadVisitorLog() {
     fetch('/api/visitor-logs/history')
@@ -2015,18 +2041,6 @@ function loadMyProfileData() {
         .catch(err => console.error('Error loading current user data:', err));
 }
 
-function navigateToInfo(pageKey) {
-    hideAllViews();
-    const data = pageData[pageKey] || window.UrvoicInfoPages?.[pageKey];
-    if (data) {
-        document.getElementById('pageTitle').innerText = data.title;
-        document.getElementById('pageSubtitle').innerText = data.subtitle;
-        document.getElementById('pageContent').innerHTML = data.content;
-        infoView.classList.add('active-view');
-        window.lucide?.createIcons();
-        window.scrollTo(0, 0);
-    }
-}
 async function loadPlatformBills() {
     const region = document.getElementById('admin-platform-bills');
     const currency = new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR'});

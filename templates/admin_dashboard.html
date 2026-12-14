@@ -6,13 +6,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     {% if demo_role %}{% include '_demo_workspace_head.html' %}{% endif %}
     <title>{{ user.society_name or "Society" }} | Urvoic</title>
-    <link rel="stylesheet" href="/static/admin_dashboard.css?v=payment-proof-1">
+    <link rel="stylesheet" href="/static/admin_dashboard.css?v=visitor-preapprove-1">
     <script src="/static/workspace-icons.js?v=1" defer></script>
     {% if not demo_role %}<script src="/static/vendor/socket.io-4.8.1.min.js" defer></script>{% endif %}
     <script src="/static/urvoic-chat.js?v=1" defer></script>
     <link rel="stylesheet" href="/static/urvoic-dialog.css?v=1">
     <script src="/static/urvoic-dialog.js?v=1" defer></script>
-    <script src="/static/admin_dashboard.js?v=visitor-host-2" defer></script>
+    <script src="/static/admin_dashboard.js?v=visitor-preapprove-1" defer></script>
     <link rel="stylesheet" href="/static/dashboard-interactions.css?v=notice-layout-1">
     <script src="/static/dashboard-interactions.js?v=visitor-host-2" defer></script>
     {% include '_brand_head.html' %}
@@ -107,7 +107,7 @@
         <section class="command-panel" aria-labelledby="command-tasks">
           <p class="command-kicker">Operations</p><h2 id="command-tasks">Manage your society</h2>
           <div class="command-actions">
-          {% for name, desc, icon, action in [('Members','Review access and manage residents and guards','users','showManageMembersPage()'),('Announcements','Publish and manage notices','megaphone','showAnnouncementPage()'),('Maintenance','Assign requests and track progress','wrench','showMaintenancePage()'),('Visitor log','Review pending approvals and entry history','door-open','showVisitorLogPage()'),('Shift reports','Review guard hours, gate events and handover notes','clipboard-list','showShiftReportsPage()'),('Payments','Issue bills and track collections','wallet','showPaymentsPage()'),('Residents chat','Open society conversations','messages-square','showResidentsChatPage()')] %}
+          {% for name, desc, icon, action in [('Members','Review access and manage residents and guards','users','showManageMembersPage()'),('Announcements','Publish and manage notices','megaphone','showAnnouncementPage()'),('Maintenance','Assign requests and track progress','wrench','showMaintenancePage()'),('Visitor log','Pre-approve visitors and review entry history','door-open','showVisitorLogPage()'),('Shift reports','Review guard hours, gate events and handover notes','clipboard-list','showShiftReportsPage()'),('Payments','Issue bills and track collections','wallet','showPaymentsPage()'),('Residents chat','Open society conversations','messages-square','showResidentsChatPage()')] %}
             <button type="button" onclick="{{ action }}"><i data-lucide="{{ icon }}"></i><span><strong>{{ name }}</strong><small>{{ desc }}</small></span><i data-lucide="chevron-right"></i></button>
           {% endfor %}
           </div>
@@ -197,6 +197,23 @@
                 </div>
             </div>
             
+            <section class="page-card admin-compose admin-visitor-preapprove" aria-labelledby="admin-visitor-preapprove-title">
+              <h2 id="admin-visitor-preapprove-title">Pre-approve a visitor</h2>
+              <p id="admin-visitor-preapprove-help">Let the gate team know who to expect for your registered flat. This does not approve visitors for other flats.</p>
+              {% if user.flat_number and user.flat_number|trim %}
+              <form id="admin-visitor-preapproval-form" aria-describedby="admin-visitor-preapprove-help">
+                <div class="form-group"><label for="admin-visitor-name">Visitor name</label><input id="admin-visitor-name" class="form-input" name="visitor_name" maxlength="100" required></div>
+                <div class="form-group"><label for="admin-visitor-purpose">Visit purpose</label><input id="admin-visitor-purpose" class="form-input" name="purpose" maxlength="200" required></div>
+                <div class="form-group"><label for="admin-visitor-date">Visit date</label><input id="admin-visitor-date" class="form-input" name="expected_date" type="date" required></div>
+                <div class="form-group"><label for="admin-visitor-time">Expected time <small>(optional, IST)</small></label><input id="admin-visitor-time" class="form-input" name="expected_time" type="time"></div>
+                <div class="form-group"><label for="admin-visitor-phone">Visitor phone <small>(optional)</small></label><input id="admin-visitor-phone" class="form-input" name="visitor_phone" type="tel" maxlength="20"></div>
+                <div class="admin-visitor-preapproval-actions"><button type="submit" class="btn-primary">Pre-approve visitor</button><p role="status" aria-live="polite"></p></div>
+              </form>
+              {% else %}
+              <p>Your account needs a registered flat to pre-approve visitors.</p>
+              {% endif %}
+            </section>
+
             <div class="admin-workband">
               <section class="command-panel admin-compose"><h2>Pending visitor requests</h2><p>New requests appear after a guard registers a visitor.</p><div id="pending-requests-list" class="visitor-form-content active"><div id="pending-visitor-entries" aria-live="polite">Loading the visitor queue…</div></div></section>
               <section class="command-panel admin-stream"><h2>Visitor History</h2><p>Visitor entries expire 24 hours after check-in.</p><div class="item-grid" aria-live="polite">Loading visitor history…</div></section>
@@ -384,16 +401,6 @@
               <section class="command-panel"><header class="admin-record-toolbar"><h2>{{ title }}</h2><button type="button" class="btn-secondary" onclick="document.getElementById('admin-{{ kind }}-dialog').showModal()">{{ button }}</button></header><ul id="admin-{{ kind }}-records" class="admin-records" aria-live="polite"><li>Loading…</li></ul></section>
               {% endfor %}
             </div>
-          </div>
-      </main>
-  </div>
-  
-  <div id="info-view" class="view-section">
-      <main class="info-main">
-          <div class="info-container">
-              <div class="info-header"><h2 class="info-title" id="pageTitle">Page Title</h2><div class="info-subtitle" id="pageSubtitle">Subtitle</div></div>
-              <div class="info-content" id="pageContent"></div>
-              <div style="margin-top: 30px;"><button class="btn-primary" onclick="showAdminDashboardPage()">Back to Home</button></div>
           </div>
       </main>
   </div>

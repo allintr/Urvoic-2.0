@@ -1862,6 +1862,37 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
         self.assertEqual(visitor['expected_time'], '13:30')
         self.assertEqual(guard.post('/api/visitors/mark-entry', json={'visitor_id': visitor['id']}).status_code, 200)
 
+    def test_admin_preapproval_uses_registered_flat_and_notifies_admin_on_arrival(self):
+        from app import society_today
+        admin = app.test_client()
+        self.login_as(admin, 'admin_a@test.com')
+        data = {
+            'visitor_name': 'Admin visitor', 'purpose': 'Meeting', 'expected_date': society_today(),
+            'expected_time': '13:30', 'flat_number': 'B-102', 'society_name': 'Beta Society',
+            'resident_id': self.ids['res_b'],
+        }
+        route = '/api/visitor-log/pre-approve'
+        response = admin.post(route, json=data)
+        self.assertEqual(response.status_code, 200)
+        visitor_id = response.get_json()['visitor_id']
+        with app.app_context():
+            visit = db.session.get(VisitorLog, visitor_id)
+            self.assertEqual((visit.flat_number, visit.society_name, visit.resident_id),
+                             ('A-101', 'Alpha Society', self.ids['admin_a']))
+        guard = app.test_client()
+        self.login_as(guard, 'guard_a@test.com')
+        guard_queue = guard.get('/api/visitors/expected').get_json()['visitors']
+        self.assertTrue(any(v['id'] == visitor_id and v['flat_number'] == 'A-101' and
+                            v['is_pre_approved'] for v in guard_queue))
+        self.assertEqual(guard.post(route, json=data).status_code, 403)
+        self.assertEqual(guard.post('/api/visitors/mark-entry', json={'visitor_id': visitor_id}).status_code, 200)
+        with app.app_context():
+            notices = Notification.query.filter_by(notification_type='visitor_arrival', related_id=visitor_id).all()
+            self.assertEqual([notice.user_id for notice in notices], [self.ids['admin_a']])
+            db.session.get(User, self.ids['admin_a']).flat_number = '  '
+            db.session.commit()
+        self.assertEqual(admin.post(route, json=data).status_code, 403)
+
     def test_gate_changes_notify_each_local_member_once(self):
         guard = app.test_client()
         self.login_as(guard, 'guard_a@test.com')
@@ -1874,6 +1905,29 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
             self.login_as(client, email)
             notices = client.get('/api/notifications').get_json()['notifications']
             self.assertEqual(sum(item['type'] == 'gate_status' for item in notices), count)
+
+    def test_public_information_routes_and_footer(self):
+        client = app.test_client()
+        pages = {
+            '/about': 'About us', '/contact': 'Contact', '/help': 'Help Centre',
+            '/privacy': 'Privacy Policy', '/terms': 'Terms &amp; Conditions',
+            '/guidelines': 'Community Guidelines',
+        }
+        for path, title in pages.items():
+            with self.subTest(path=path):
+                response = client.get(path)
+                self.assertEqual(response.status_code, 200)
+                html = response.get_data(as_text=True)
+                self.assertIn(f'<h1>{title}</h1>', html)
+                self.assertIn(f'href="{path}" aria-current="page"', html)
+                self.assertNotIn('Founder &amp; CEO', html)
+        for start_page in ('/', '/demo_admin', '/demo_resident', '/demo_guard', '/demo_business'):
+            html = client.get(start_page).get_data(as_text=True)
+            for path in pages:
+                self.assertIn(f'href="{path}"', html)
+        with patch.dict(os.environ, {'PASSWORD_RECOVERY_UI_ENABLED': 'false'}):
+            self.assertNotIn('Select Forgot password?', client.get('/help').get_data(as_text=True))
+        self.assertEqual(client.get('/not-an-information-page').status_code, 404)
 
 
 if __name__ == "__main__":

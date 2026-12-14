@@ -1006,6 +1006,27 @@ def index():
                            password_recovery_enabled=os.environ.get('PASSWORD_RECOVERY_UI_ENABLED', '').lower() == 'true')
 
 
+PUBLIC_INFO_PAGES = {
+    'about': ('About us', 'Explore', 'See how Urvoic brings residents, society admins, gate staff and local businesses together.'),
+    'contact': ('Contact', 'Support', 'Get in touch about your account, a technical issue or setting up your society.'),
+    'help': ('Help Centre', 'Support', 'Find answers about joining your society, visitor approvals, maintenance and bills.'),
+    'privacy': ('Privacy Policy', 'Legal', 'What information Urvoic handles, who can see it and how to ask about your data.'),
+    'terms': ('Terms & Conditions', 'Legal', 'The terms that apply when you use an Urvoic account or workspace.'),
+    'guidelines': ('Community Guidelines', 'Community', 'How to use Urvoic respectfully and handle society information responsibly.'),
+}
+
+
+@app.get('/<any(about,contact,help,privacy,terms,guidelines):info_key>')
+def public_info(info_key):
+    return render_template(
+        'info_page.html',
+        info_key=info_key,
+        info_pages=PUBLIC_INFO_PAGES,
+        password_recovery_enabled=os.environ.get('PASSWORD_RECOVERY_UI_ENABLED', '').lower() == 'true',
+        email_verification_enabled=signup_email_verification_enabled(),
+    )
+
+
 @app.route('/api/signup', methods=['POST'])
 def signup():
     data = request.get_json(silent=True) or {}
@@ -4219,9 +4240,11 @@ def guard_mark_visitor_exit():
 
 @app.route('/api/visitor-log/pre-approve', methods=['POST'])
 @login_required
-def resident_preapprove_visitor():
-    if current_user.role != 'resident' or not current_user.society_name or not current_user.flat_number:
-        return jsonify({'success': False, 'message': 'Only residents with a registered flat can pre-approve visitors'}), 403
+def preapprove_visitor():
+    flat = (current_user.flat_number or '').strip().upper()
+    society = current_user.society_name or ''
+    if not is_household_user(current_user) or not current_user.is_approved or not society.strip() or not flat:
+        return jsonify({'success': False, 'message': 'Only residents and society admins with a registered flat can pre-approve visitors'}), 403
     data = request.get_json(silent=True) or {}
     name, purpose, date = (data.get(key) for key in ('visitor_name', 'purpose', 'expected_date'))
     time = data.get('expected_time') or ''
@@ -4240,12 +4263,12 @@ def resident_preapprove_visitor():
     if not isinstance(phone, str) or len(phone.strip()) > 20:
         return jsonify({'success': False, 'message': 'Enter a valid phone number'}), 400
     visitor = VisitorLog(visitor_name=name.strip(), visitor_phone=phone.strip(), purpose=purpose.strip(),
-        flat_number=current_user.flat_number, society_name=current_user.society_name,
+        flat_number=flat, society_name=society,
         resident_id=current_user.id, expected_date=date, expected_time=time,
         is_pre_approved=True, status='pending', permission_status='pre-approved')
     db.session.add(visitor)
     db.session.commit()
-    socketio.emit('expected_visitor_added', {'visitor_id': visitor.id}, room=f'society_{current_user.society_name}')
+    socketio.emit('expected_visitor_added', {'visitor_id': visitor.id}, room=f'society_{society}')
     return jsonify({'success': True, 'message': 'Visitor pre-approved', 'visitor_id': visitor.id})
 
 

@@ -514,3 +514,12 @@ body{
 #admin-payment-proof-error:empty { display: none; }
 .admin-payment-proof-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .admin-payment-proof-actions button { min-height: 42px; }
+
+/* Admin's own-flat visitor pre-approval. */
+.admin-visitor-preapprove { margin-bottom: 18px; }
+.admin-visitor-preapprove form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 12px; margin-top: 14px; }
+.admin-visitor-preapprove .form-group { min-width: 0; margin: 0; }
+.admin-visitor-preapprove .form-input { width: 100%; }
+.admin-visitor-preapproval-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.admin-visitor-preapproval-actions [role="status"] { margin: 0; overflow-wrap: anywhere; }
+.admin-visitor-preapproval-actions [data-error="true"] { color: #8f2d1b; }

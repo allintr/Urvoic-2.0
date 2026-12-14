@@ -15,13 +15,13 @@
                 <div class="urv-footer__section">
                     <h2>Explore</h2>
                     <ul>
-                        <li><button type="button" onclick="navigateToInfo('about')">About us</button></li>
-                        <li><button type="button" onclick="navigateToInfo('contact')">Contact</button></li>
-                        <li><button type="button" onclick="navigateToInfo('help')">Help centre</button></li>
+                        <li><a href="{{ url_for('public_info', info_key='about') }}"{% if info_key == 'about' %} aria-current="page"{% endif %}>About us</a></li>
+                        <li><a href="{{ url_for('public_info', info_key='contact') }}"{% if info_key == 'contact' %} aria-current="page"{% endif %}>Contact</a></li>
+                        <li><a href="{{ url_for('public_info', info_key='help') }}"{% if info_key == 'help' %} aria-current="page"{% endif %}>Help centre</a></li>
                         {% if public_footer %}
                         <li class="urv-footer__account">
-                            <button type="button" onclick="navigateToLogin('signup', 'resident')">Sign up</button>
-                            <button type="button" onclick="navigateToLogin('signin', 'resident')">Sign in</button>
+                            <a href="{{ url_for('index', signup=1) }}">Sign up</a>
+                            <a href="{{ url_for('index', signin=1) }}">Sign in</a>
                         </li>
                         {% endif %}
                     </ul>
@@ -29,9 +29,9 @@
                 <div class="urv-footer__section">
                     <h2>Legal</h2>
                     <ul>
-                        <li><button type="button" onclick="navigateToInfo('privacy')">Privacy policy</button></li>
-                        <li><button type="button" onclick="navigateToInfo('terms')">Terms &amp; conditions</button></li>
-                        <li><button type="button" onclick="navigateToInfo('guidelines')">Guidelines</button></li>
+                        <li><a href="{{ url_for('public_info', info_key='privacy') }}"{% if info_key == 'privacy' %} aria-current="page"{% endif %}>Privacy policy</a></li>
+                        <li><a href="{{ url_for('public_info', info_key='terms') }}"{% if info_key == 'terms' %} aria-current="page"{% endif %}>Terms &amp; conditions</a></li>
+                        <li><a href="{{ url_for('public_info', info_key='guidelines') }}"{% if info_key == 'guidelines' %} aria-current="page"{% endif %}>Guidelines</a></li>
                     </ul>
                 </div>
             </nav>
@@ -70,6 +70,3 @@
         </div>
     </div>
 </footer>
-{% if public_footer or user.role in ("admin", "guard") %}
-<script src="/static/footer-info.js?v=1"></script>
-{% endif %}

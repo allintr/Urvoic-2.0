@@ -106,6 +106,23 @@
                 ({id: row.id, name: row.full_name, flat: row.flat_number})));
         }
 
+        if (path === '/api/visitor-log/pre-approve' && method === 'POST') {
+            const name = trim(body.visitor_name), purpose = trim(body.purpose);
+            const date = trim(body.expected_date), time = trim(body.expected_time), phone = trim(body.visitor_phone);
+            if (!name || name.length > 100 || !purpose || purpose.length > 200 || phone.length > 20)
+                return fail('Enter a visitor name and purpose, and check the phone length.');
+            const todayIST = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Kolkata', dateStyle: 'short'}).format(new Date(now));
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < todayIST || !Number.isFinite(Date.parse(date)) ||
+                new Date(date).toISOString().slice(0, 10) !== date || (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)))
+                return fail('Choose a valid visit date and time.');
+            const visitor = {id: next(), visitor_name: name, purpose, visitor_phone: phone,
+                flat_number: 'QA-1234', expected_date: date, expected_time: time, status: 'pending',
+                permission_status: 'pre-approved', is_pre_approved: true, created_at: now};
+            demo.visitors.unshift(visitor);
+            record('Visitor Pre-approved', 'Pre-approved a sample visitor.');
+            return ok({visitor_id: visitor.id, message: 'Visitor pre-approved in this demo. No message was sent.'});
+        }
+
         const memberAction = path.match(/^\/api\/admin\/(residents|guards)\/(approve|reject)$/);
         if (method === 'POST' && memberAction) {
             const [type, action] = memberAction.slice(1);

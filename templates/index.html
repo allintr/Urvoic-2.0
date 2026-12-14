@@ -571,22 +571,6 @@
             </main>
         </div>
 
-        <div id="info-view" class="view-section">
-            <main class="info-main">
-                <div class="info-container">
-                    <div class="info-header">
-                        <h2 class="info-title" id="pageTitle">Page Title</h2>
-                        <div class="info-subtitle" id="pageSubtitle">Subtitle</div>
-                    </div>
-                    <div class="info-content" id="pageContent">
-                    </div>
-                    <div style="margin-top: 30px;">
-                        <button class="btn-primary" onclick="navigateToHome()">Back to Home</button>
-                    </div>
-                </div>
-            </main>
-        </div>
-
         {% with public_footer=True %}
         {% include '_footer.html' %}
         {% endwith %}
@@ -647,7 +631,7 @@
     </dialog>
 
     {% endif %}
-    <script src="{{ url_for('static', filename='script.js', v='footer-info-1') }}"></script>
+    <script src="{{ url_for('static', filename='script.js', v='public-info-2') }}"></script>
     <script>
         let demoOpener;
         function showDemoPopup() {

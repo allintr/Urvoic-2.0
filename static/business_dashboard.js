@@ -196,7 +196,7 @@ function hideAllViews() {
 }
 
 // UPDATED: showPage function now accepts an optional tabId
-function showPage(pageId, infoKey = null, tabId = null) {
+function showPage(pageId, _unused = null, tabId = null) {
     hideAllViews();
     const view = document.getElementById(pageId + '-view');
     if (view) {
@@ -205,16 +205,6 @@ function showPage(pageId, infoKey = null, tabId = null) {
         
         navigateToViewBusiness(pageId + '-view');
         loadPageData(pageId);
-        
-        // Handle info page content (for footer links)
-        if (pageId === 'info' && infoKey) {
-            const data = pageData[infoKey];
-            if (data) {
-                document.getElementById('info-page-title').innerText = data.title;
-                document.getElementById('info-page-subtitle').innerText = data.subtitle;
-                document.getElementById('info-page-content').innerHTML = data.content;
-            }
-        }
         
         // NEW: Handle auto-switching to a specific tab
         if (tabId) {
@@ -1000,32 +990,6 @@ function initCalendarToggles() {
         renderBusinessSchedule();
     }));
 }
-
-// --- NEW: Info Page (for footer) ---
-const pageData = {
-    about: { title: "About Us", subtitle: "Building better communities together", content: `<p>Urvoic is dedicated to connecting neighbors...</p>` },
-    contact: { title: "Contact Us", subtitle: "We'd love to hear from you", content: `<p>Have questions or need support? Reach out to us!</p><strong>Email:</strong> support@urvoic.com<br><strong>Phone:</strong> +91 123 456 7890` },
-    help: { title: "Help Center", subtitle: "Frequently Asked Questions", content: `<p>How do I manage bookings? ...</p>` },
-    privacy: { title: "Privacy Policy", subtitle: "Last updated: Nov 2025", content: `<p>Your privacy is important to us...</p>` },
-    terms: { title: "Terms & Conditions", subtitle: "Rules for using Urvoic", content: `<p>By accessing Urvoic, you agree...</p>` },
-    guidelines: { title: "Community Guidelines", subtitle: "Keeping our community safe", content: `<p>To ensure a positive experience...</p>` }
-};
-
-function navigateToInfo(pageKey) {
-    hideAllViews();
-    const data = pageData[pageKey];
-    if (data) {
-        document.getElementById('info-page-title').innerText = data.title;
-        document.getElementById('info-page-subtitle').innerText = data.subtitle;
-        document.getElementById('info-page-content').innerHTML = data.content;
-        const infoView = document.getElementById('info-view');
-        if (infoView) infoView.classList.add('active-view');
-        window.lucide?.createIcons();
-        window.scrollTo(0, 0);
-    }
-}
-
-
 
 function showBusinessPlatformBills() {
     showPage('platform-billing');
