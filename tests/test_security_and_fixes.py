@@ -1929,6 +1929,25 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
             self.assertNotIn('Select Forgot password?', client.get('/help').get_data(as_text=True))
         self.assertEqual(client.get('/not-an-information-page').status_code, 404)
 
+    def test_demo_exit_is_a_home_link_and_real_workspaces_keep_logout(self):
+        client = app.test_client()
+        for role in ('resident', 'admin', 'guard', 'business'):
+            with self.subTest(role=role):
+                demo = client.get(f'/demo_{role}').get_data(as_text=True)
+                self.assertIn('href="/" class="btn-sidebar btn-demo-exit"', demo)
+                self.assertIn('>Exit demo<', demo)
+                self.assertNotIn('class="btn-sidebar btn-logout"', demo)
+        for role, email in (('resident', 'res_a@test.com'), ('admin', 'admin_a@test.com'),
+                            ('guard', 'guard_a@test.com'), ('business', 'biz@test.com')):
+            with self.subTest(role=role):
+                signed_in = app.test_client()
+                self.login_as(signed_in, email)
+                response = signed_in.get(f'/dashboard/{role}')
+                self.assertEqual(response.status_code, 200)
+                dashboard = response.get_data(as_text=True)
+                self.assertNotIn('btn-demo-exit', dashboard)
+                self.assertIn('class="btn-sidebar btn-logout"', dashboard)
+
 
 if __name__ == "__main__":
     unittest.main()

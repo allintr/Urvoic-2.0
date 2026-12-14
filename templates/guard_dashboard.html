@@ -48,10 +48,7 @@
         <button type="button" class="btn-sidebar" onclick="showGuardAnnouncements()" data-workspace-view="announcement-view" data-announcement-trigger><i data-lucide="megaphone" aria-hidden="true"></i><span>Announcements</span><span class="announcement-dot" aria-hidden="true" hidden></span></button>
     </div>
     <div class="sidebar-footer">
-        <a href="#" class="btn-sidebar btn-logout">
-            <i data-lucide="log-out"></i>
-            <span>Log Out</span>
-        </a>
+        {% include '_workspace_exit.html' %}
     </div>
 </nav>
 <div class="sidebar-overlay" id="sidebar-overlay"></div>

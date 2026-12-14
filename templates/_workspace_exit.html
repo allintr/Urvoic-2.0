@@ -1,0 +1,11 @@
+{% if demo_role %}
+<a href="{{ url_for('index') }}" class="btn-sidebar btn-demo-exit">
+    <i data-lucide="log-out" aria-hidden="true"></i>
+    <span>Exit demo</span>
+</a>
+{% else %}
+<a href="#" class="btn-sidebar btn-logout">
+    <i data-lucide="log-out" aria-hidden="true"></i>
+    <span>Log Out</span>
+</a>
+{% endif %}

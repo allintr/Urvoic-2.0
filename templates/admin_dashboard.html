@@ -49,10 +49,7 @@
         <button type="button" class="btn-sidebar" onclick="showResidentsChatPage()" data-workspace-view="residents-chat-view"><i data-lucide="messages-square" aria-hidden="true"></i><span>Residents chat</span></button>
     </div>
     <div class="sidebar-footer">
-        <a href="#" class="btn-sidebar btn-logout">
-            <i data-lucide="log-out"></i>
-            <span>Log Out</span>
-        </a>
+        {% include '_workspace_exit.html' %}
     </div>
 </nav>
 <div class="sidebar-overlay" id="sidebar-overlay"></div>
