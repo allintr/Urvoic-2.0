@@ -1130,19 +1130,71 @@ def signup():
     return jsonify({'success': True, 'message': 'Business registered. Your society placement is pending review.', 'user': {'id': user.id, 'name': user.full_name, 'user_type': user.user_type, 'role': user.role}})
 
 
+# Keep the existing phone as the source of truth so old accounts and profile
+# edits work immediately. Only remove common formatting, not arbitrary text.
+_PHONE_LOGIN_SEPARATORS = ' -().\t\r\n'
+
+
+def phone_login_variants(identifier):
+    compact = identifier.translate({ord(char): None for char in _PHONE_LOGIN_SEPARATORS})
+    explicit_country = compact.startswith(('+', '00'))
+    if compact.startswith('+'):
+        digits = compact[1:]
+    elif compact.startswith('00'):
+        digits = compact[2:]
+    elif re.fullmatch(r'0[1-9][0-9]{9}', compact):
+        digits = compact[1:]
+    else:
+        digits = compact
+    if not re.fullmatch(r'[1-9][0-9]{6,14}', digits):
+        return ()
+    if len(digits) == 10 and not explicit_country:
+        national = digits
+    elif re.fullmatch(r'91[1-9][0-9]{9}', digits):
+        national = digits[2:]
+    else:
+        national = None
+    if national:
+        return (national, '0' + national, '91' + national, '+91' + national, '0091' + national)
+    if not explicit_country and len(digits) < 11:
+        return ()
+    # Unprefixed 10-digit numbers are interpreted as Indian national numbers.
+    variants = ['+' + digits, '00' + digits]
+    if len(digits) > 10:
+        variants.append(digits)
+    return tuple(variants)
+
+
+def phone_login_user(identifier):
+    variants = phone_login_variants(identifier)
+    if not variants:
+        return None
+    phone = User.phone
+    for char in _PHONE_LOGIN_SEPARATORS:
+        phone = func.replace(phone, char, '')
+    matches = User.query.filter(phone.in_(variants), User.role != 'super_admin').limit(2).all()
+    # Shared numbers are not unique account identifiers. Never pick an account
+    # by order, role, or approval state; its existing email still works.
+    return matches[0] if len(matches) == 1 else None
+
+
 @app.route('/api/login', methods=['POST'])
 def login():
     data = request.get_json(silent=True) or {}
-    email, password = data.get('email'), data.get('password')
-    if not isinstance(email, str) or not isinstance(password, str) or not email.strip() or not password:
-        return jsonify({'success': False, 'message': 'Enter your email or username and password'}), 400
-    identifier = email.strip().lower()
+    supplied, password = data.get('identifier', data.get('email')), data.get('password')
+    if not isinstance(supplied, str) or not isinstance(password, str) or not supplied.strip() or not password:
+        return jsonify({'success': False, 'message': 'Enter your email or phone number and password'}), 400
+    identifier = supplied.strip().lower()
+    if len(identifier) > 120:
+        return jsonify({'success': False, 'message': 'Invalid credentials'}), 401
     if identifier == 'admin':
         user = User.query.filter_by(role='super_admin').one_or_none()
-    else:
+    elif '@' in identifier:
         user = User.query.filter(func.lower(User.email) == identifier).first()
         if user and user.role == 'super_admin':
             user = None
+    else:
+        user = phone_login_user(identifier)
 
     if not user or not user.check_password(password):
         return jsonify({

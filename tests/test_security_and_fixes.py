@@ -534,12 +534,76 @@ class UrvoicAuditVerificationTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertFalse(response.get_json().get('verification_required', False))
                 self.assertEqual(applicant.post('/api/login', json=credentials).status_code, 403)
+                phone_auth = {'identifier': '+91 90000 00010', 'password': credentials['password']}
+                self.assertEqual(applicant.post('/api/login', json=phone_auth).status_code, 403)
                 requests = admin.get('/api/admin/approval-requests').get_json()['requests']
                 entry = next(entry for entry in requests if entry['requester_email'] == credentials['email'])
                 approved = admin.post('/api/admin/approve-join-request', json={'request_id': entry['id']})
                 self.assertEqual(approved.status_code, 200)
                 self.assertEqual(applicant.post('/api/login', json=credentials).status_code, 200)
+                self.assertEqual(app.test_client().post('/api/login', json=phone_auth).status_code, 200)
                 mail.assert_not_called()
+
+    def test_phone_login_resolves_existing_accounts_and_keeps_legacy_email(self):
+        with app.app_context():
+            phones = {'admin_a': '9876543210', 'res_a': '+91 98765-43211',
+                      'guard_a': '919876543212', 'biz': '+1 (202) 555-0141'}
+            for key, phone in phones.items():
+                db.session.get(User, self.ids[key]).phone = phone
+            db.session.commit()
+        for key, identifier, path in (
+            ('admin_a', '+91 (98765) 43210', '/dashboard/admin'),
+            ('res_a', '9876543211', '/dashboard/resident'),
+            ('guard_a', '0091 98765 43212', '/dashboard/guard'),
+            ('biz', '+1 202 555 0141', '/dashboard/business'),
+        ):
+            with self.subTest(role=key):
+                client = app.test_client()
+                result = client.post('/api/login', json={'identifier': identifier, 'password': 'pass123'})
+                self.assertEqual(result.status_code, 200)
+                payload = result.get_json()
+                self.assertEqual(payload['user']['id'], self.ids[key])
+                self.assertEqual(payload['redirect_url'], path)
+        self.assertEqual(self.login_as(app.test_client(), 'RES_A@TEST.COM').status_code, 200)
+        self.assertEqual(self.login_as(app.test_client(), '9876543211').status_code, 200)
+
+    def test_phone_login_keeps_password_and_approval_rules_and_excludes_super_admin(self):
+        with app.app_context():
+            resident = db.session.get(User, self.ids['res_a'])
+            resident.email_verification_required = True
+            operator = User(email='operator-phone@example.test', phone='+91 98765 43219',
+                            full_name='Synthetic operator', user_type='super_admin',
+                            role='super_admin', is_approved=True)
+            operator.set_password('synthetic-test-only')
+            db.session.add(operator)
+            db.session.commit()
+        client = app.test_client()
+        route = '/api/login'
+        def login_phone(v, password='pass123'):
+            return client.post(route, json={'identifier': v, 'password': password})
+        self.assertEqual(login_phone('2222222222', 'wrong test password').status_code, 401)
+        self.assertEqual(login_phone('1111111111 extension 2').status_code, 401)
+        verification = login_phone('2222222222')
+        self.assertEqual(verification.status_code, 403)
+        self.assertTrue(verification.get_json()['verification_required'])
+        pending = login_phone('4444444444')
+        self.assertEqual(pending.status_code, 403)
+        self.assertFalse(pending.get_json()['is_approved'])
+        self.assertEqual(login_phone('9876543219','synthetic-test-only').status_code, 401)
+        self.assertEqual(login_phone('operator-phone@example.test','synthetic-test-only').status_code, 401)
+        self.assertEqual(login_phone('admin','synthetic-test-only').get_json()['user']['role'], 'super_admin')
+
+    def test_non_unique_phones_fall_back_to_email_without_selecting_an_account(self):
+        with app.app_context():
+            db.session.get(User, self.ids['res_a']).phone = '9876543210'
+            db.session.get(User, self.ids['res_b']).phone = '+91 98765-43210'
+            db.session.commit()
+        client = app.test_client()
+        result = client.post('/api/login', json={'identifier':'9876543210','password':'pass123'})
+        self.assertEqual(result.status_code, 401)
+        self.assertEqual(result.get_json()['message'], 'Invalid credentials')
+        self.assertEqual(self.login_as(client,'res_a@test.com').get_json()['user']['id'], self.ids['res_a'])
+        self.assertEqual(self.login_as(client,'res_b@test.com').get_json()['user']['id'], self.ids['res_b'])
 
     def test_signup_email_confirmation_is_separate_from_society_approval(self):
         auth = dict(email='verify-resident@example.test', password='new-password-1')

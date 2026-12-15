@@ -126,15 +126,14 @@ async function handleLogin(event) {
   btn.disabled = true;
   
   const passwordInput = form.querySelector('input[type="password"]');
-  const emailInput = form.elements.namedItem('email');
-  const email = emailInput ? emailInput.value : '';
+  const identifier = form.elements.namedItem('identifier')?.value.trim() || '';
   const password = passwordInput ? passwordInput.value : '';
   
   try {
     const response = await fetch('/api/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password })
+      body: JSON.stringify({ identifier, password })
     });
     
     const data = await response.json();
@@ -146,7 +145,7 @@ async function handleLogin(event) {
         redirectToDashboard(data.user);
       }
     } else if (data.verification_required && document.getElementById('verifyEmailDialog')) {
-      openVerificationDialog(data.email || email, 'signin');
+      openVerificationDialog(data.email || identifier, 'signin');
     } else {
       showToast(data.message || 'Login failed', 'error');
     }
