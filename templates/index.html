@@ -466,9 +466,8 @@
                     <div class="form-container">
                         <form id="residentSignInForm" class="login-form active"
                             onsubmit="handleLogin(event)">
-                            <div class="form-group"><label for="residentLoginIdentifier">Email or phone number</label><input id="residentLoginIdentifier" type="text" name="identifier" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="120" aria-describedby="residentPhoneLoginHelp"
+                            <div class="form-group"><label for="residentLoginIdentifier">Email or phone number</label><input id="residentLoginIdentifier" type="text" name="identifier" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="120"
                                     class="form-input" placeholder="Enter your email or phone number" required></div>
-                            <p class="auth-help" id="residentPhoneLoginHelp">Use the number on your account. If you share it with another account, sign in by email.</p>
                             <div class="form-group"><label for="residentLoginPassword">Password</label><input id="residentLoginPassword" name="password" type="password" autocomplete="current-password" class="form-input"
                                     placeholder="••••••••" required></div>
                             {% if email_verification_enabled or password_recovery_enabled %}<div class="auth-helpers">{% if email_verification_enabled %}<button type="button" onclick="openVerificationDialog(this.form.elements.identifier.value)" class="forgot-pass-link">Resend verification email</button>{% endif %}{% if password_recovery_enabled %}<button type="button" onclick="showForgotPasswordModal(this.form.elements.identifier.value)" class="forgot-pass-link">Forgot password?</button>{% endif %}</div>{% endif %}
@@ -516,9 +515,8 @@
 
                         <form id="businessSignInForm" class="login-form"
                             onsubmit="handleLogin(event)">
-                            <div class="form-group"><label for="businessLoginIdentifier">Email or phone number</label><input id="businessLoginIdentifier" type="text" name="identifier" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="120" aria-describedby="businessPhoneLoginHelp"
+                            <div class="form-group"><label for="businessLoginIdentifier">Email or phone number</label><input id="businessLoginIdentifier" type="text" name="identifier" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="120"
                                     class="form-input" placeholder="Enter your email or phone number" required></div>
-                            <p class="auth-help" id="businessPhoneLoginHelp">Use the number on your account. If you share it with another account, sign in by email.</p>
                             <div class="form-group"><label for="businessLoginPassword">Password</label><input id="businessLoginPassword" name="password" type="password" autocomplete="current-password" class="form-input"
                                     placeholder="••••••••" required></div>
                             {% if email_verification_enabled or password_recovery_enabled %}<div class="auth-helpers">{% if email_verification_enabled %}<button type="button" onclick="openVerificationDialog(this.form.elements.identifier.value)" class="forgot-pass-link">Resend verification email</button>{% endif %}{% if password_recovery_enabled %}<button type="button" onclick="showForgotPasswordModal(this.form.elements.identifier.value)" class="forgot-pass-link">Forgot password?</button>{% endif %}</div>{% endif %}
